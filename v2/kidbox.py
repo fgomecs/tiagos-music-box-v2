@@ -663,6 +663,8 @@ class KidBox:
         self.gate_q = None          # (question, answer, choices) for the parent gate
         self.finger, self.finger_pos = None, (0, 0)   # finger used as "the mouse"
         self.held = False                              # finger / mouse currently down
+        self.fingers = {}                              # every finger on the screen (for the parent gesture)
+        self.both_since = None                         # when both top corners started being held
         self.seen_events = set()
         self.dragging = False
         self.last_mirror = 0
@@ -942,6 +944,10 @@ class KidBox:
         # mouse events (the whole app works with mouse events); ignore SDL's own touch->mouse copies
         # so nothing happens twice. Draw still gets the raw finger events for multi-touch.
         if ev.type in (pygame.FINGERDOWN, pygame.FINGERMOTION, pygame.FINGERUP):
+            if ev.type == pygame.FINGERUP:
+                self.fingers.pop(ev.finger_id, None)
+            else:
+                self.fingers[ev.finger_id] = (int(ev.x * W), int(ev.y * H))
             if self.page == "play" and isinstance(self.activity, games.DrawPad):
                 self.activity.handle(ev)
             pos = (int(ev.x * W), int(ev.y * H))
@@ -967,6 +973,9 @@ class KidBox:
             return False
         if ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE and os.environ.get("KIDBOX_WINDOW"):
             return False
+        if ev.type == pygame.KEYDOWN and ev.key == pygame.K_F12 and os.environ.get("KIDBOX_WINDOW"):
+            self.open_gate()                          # testing on a PC (no two-finger touch)
+            return True
         if self.page == "play" and self.activity:
             home = pygame.Rect(10, 10, 64, 64)
             if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
@@ -1477,11 +1486,17 @@ class KidBox:
             self.t += dt
             for ev in pygame.event.get():
                 running = self.handle(ev) and running
-            if (self.press and self.page not in ("parent", "gate") and self.held
-                    and pygame.Rect(0, 0, 90, 90).collidepoint(self.press[0])
-                    and now - self.press[1] > 3):           # parent mode: hold top-left 3 s, then answer a sum
-                self.press = None
-                self.open_gate()
+            # parent mode: hold BOTH top corners (two fingers) for 3 s, then answer a sum
+            tl, tr = pygame.Rect(0, 0, 130, 130), pygame.Rect(W - 130, 0, 130, 130)
+            pts = list(self.fingers.values())
+            if self.page not in ("parent", "gate") and any(tl.collidepoint(p) for p in pts) \
+                    and any(tr.collidepoint(p) for p in pts):
+                self.both_since = self.both_since or now
+                if now - self.both_since > 3:
+                    self.both_since, self.press, self.fingers = None, None, {}
+                    self.open_gate()
+            else:
+                self.both_since = None
             if self.quit_app:
                 running = False
             if not self.player.poll():                # song finished by itself
