@@ -147,7 +147,7 @@ def restart_player():
 V2_SETTINGS = os.path.join(HERE, "v2", "settings.json")
 # things a parent can switch on/off (same keys as the kids app)
 ACTIVITIES = ["music", "videos", "camera", "photos", "draw", "letters", "cards", "bricks", "maze", "dig", "digger"]
-LIMITS = [0, 30, 45, 60, 90]
+LIMITS = [0, 10, 15, 20, 30, 45, 60]
 CARD_DIR = os.path.join(HERE, "cards")
 CARDS_JSON = os.path.join(CARD_DIR, "cards.json")
 USAGE = os.path.join(HERE, "v2", "usage.json")
@@ -540,7 +540,7 @@ function drawToggles(){
 }
 function drawLimits(){
  const cur=settings.daily_limit_min||0;
- $('limits').innerHTML=[0,30,45,60,90].map(m=>`<button class="${m===cur?'pri':''}" onclick="setLimit(${m})">${m?m+' min':'No limit'}</button>`).join(' ');
+ $('limits').innerHTML=[0,10,15,20,30,45,60].map(m=>`<button class="${m===cur?'pri':''}" onclick="setLimit(${m})">${m?m+' min':'No limit'}</button>`).join(' ');
 }
 async function setLimit(m){const r=await api('/api/settings',{daily_limit_min:m});settings=r.settings;drawLimits();}
 async function loadCards(){

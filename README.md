@@ -95,7 +95,7 @@ Calm on purpose: wooden colours, no points, stars, timers or streaks, quiet spee
 - Speech is offline (espeak-ng) and follows the screen language.
 
 ## Daily screen-time limit
-Parent mode or the portal: *Off / 30 / 45 / 60 / 90 min* a day. Videos, games, camera, photos and Learn count; **music never counts**. When time is up the box shows a calm night sky ("Time to rest") and only Music stays open. It resets at midnight.
+Parent mode or the portal: *Off / 10 / 15 / 20 / 30 / 45 / 60 min* a day. Videos, games, camera, photos and Learn count; **music never counts**. When time is up the box shows a calm night sky ("Time to rest") and only Music stays open. It resets at midnight.
 
 ## Videos
 Portal → *Add songs, stories & videos* → **🎬 Videos** → paste `URL Name` rows → *Check* → *Download & add*. Videos are saved as 480p MP4 (the Pi 3 decodes that in hardware) in `videos/` with a thumbnail; they stay on the Pi (not in git). On the screen: **Videos** tile → tap one → it plays full screen. **Tap** = pause/play, **hold 1.5 s** = back to the list; it also returns by itself at the end. Delete videos from the portal.
