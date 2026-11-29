@@ -423,7 +423,7 @@ label{color:var(--mut);font-size:13px}
 
  <section class="card hide" id="parentCard">
   <h2>Parent controls</h2>
-  <div class="sub" style="margin-bottom:10px">What Tiago can open on the screen. (On the box itself: hold the top-left corner 3 s, then answer the sum.)</div>
+  <div class="sub" style="margin-bottom:10px">What Tiago can open on the screen. (On the box itself: hold both top corners with two fingers for 3 s, then answer the sum.)</div>
   <div id="toggles" style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px"></div>
  </section>
 

@@ -21,7 +21,7 @@ _Rendered from the real code (`v2/kidbox.py`, `v2/games.py`, `portal.py`) at the
 | <img src="docs/screenshots/v2-4-camera.png" width="260"> | <img src="docs/screenshots/v2-5-photos.png" width="260"> | <img src="docs/screenshots/v2-6-viewer.png" width="260"> |
 | **Draw** | **Games** | **Bricks** |
 | <img src="docs/screenshots/v2-7-draw.png" width="260"> | <img src="docs/screenshots/v2-8-games.png" width="260"> | <img src="docs/screenshots/v2-9-bricks.png" width="260"> |
-| **Fish Maze** | **Mole Dig** | **Parent mode** (hold top-left 3 s + sum) |
+| **Fish Maze** | **Mole Dig** | **Parent mode** (hold both top corners 3 s + sum) |
 | <img src="docs/screenshots/v2-10-maze.png" width="260"> | <img src="docs/screenshots/v2-11-dig.png" width="260"> | <img src="docs/screenshots/v2-12-parent.png" width="260"> |
 | **Videos** | | |
 | <img src="docs/screenshots/v2-13-videos.png" width="260"> | | |
@@ -72,7 +72,7 @@ Update later: `cd ~/kidbox && git pull --no-edit && sudo systemctl restart kidbo
 
 ### No-desktop (appliance) mode
 `v2/appliance.sh on` (default from setup) runs the app as a boot service (`kidbox.service`) on the bare screen: faster boot, more memory for games, restarts itself if it crashes. Pi Connect's remote shell, SSH and the portal keep working; Pi Connect screen sharing doesn't (no desktop).
-- **Parent mode:** hold the top-left corner 3 s, answer the sum (a small child can't) → switch each activity on/off (Music, Videos, Camera, Photos, Draw, each game), *Restart app*, *Shut down*. The same on/off switches are in the portal under *Parent controls*.
+- **Parent mode:** hold **both top corners** (two fingers) for 3 s, answer the sum (a small child can't) → switch each activity on/off (Music, Videos, Camera, Photos, Draw, each game), *Restart app*, *Shut down*. The same on/off switches are in the portal under *Parent controls*.
 - **Back to the desktop:** `bash ~/kidbox/v2/appliance.sh off && sudo reboot`
 - **Log:** `tail -30 ~/kidbox/v2/kidbox.log`
 
