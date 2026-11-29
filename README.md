@@ -2,7 +2,7 @@
 
 Pi 3 + Waveshare 4.3" DSI capacitive touch (800×480) + PiSugar S Plus 5000 mAh + Pi camera. Touch only, no desktop: the Pi boots straight into the kids app. V1 (button + OLED) lives in [music-button-pi](https://github.com/fgomecs/music-button-pi) and is separate.
 
-**What Tiago gets:** music & stories with an animated sea (fish, turtle, jellyfish, octopus, crab, whale), full videos, a camera + photo gallery, finger painting, calm Montessori-style **Learn** activities (sandpaper-style letter tracing, picture cards), and 4 games (Bricks, Fish Maze, Mole Dig, and the real 1983 **Digger**). Parents switch each activity on/off and set a daily screen-time limit, on the box or from the web portal.
+**What Tiago gets:** music & stories with an animated sea (fish, turtle, jellyfish, octopus, crab, whale), full videos, a camera + photo gallery, finger painting, calm Montessori-style **Learn** activities (sandpaper-style letter tracing, picture cards of sea animals / bugs / building, "how it grows" life cycles), and 4 games (Bricks, Fish Maze, Mole Dig, and the real 1983 **Digger**). Parents switch each activity on/off and set a daily screen-time limit, on the box or from the web portal.
 
 ![V2 wiring diagram](docs/wiring-v2.png)
 
@@ -74,7 +74,7 @@ Update later: `cd ~/kidbox && git pull --no-edit && sudo systemctl restart kidbo
 
 ### No-desktop (appliance) mode
 `v2/appliance.sh on` (default from setup) runs the app as a boot service (`kidbox.service`) on the bare screen: faster boot, more memory for games, restarts itself if it crashes. Pi Connect's remote shell, SSH and the portal keep working; Pi Connect screen sharing doesn't (no desktop).
-- **Parent mode:** hold **both top corners** (two fingers) for 3 s, answer the sum (a small child can't) → switch each activity on/off (Music, Videos, Camera, Photos, Draw, Letters, Picture cards, each game), the daily limit, *Restart app*, *Shut down*. The same on/off switches are in the portal under *Parent controls*.
+- **Parent mode:** hold **both top corners** (two fingers) for 3 s, answer the sum (a small child can't) → switch each activity on/off (Music, Videos, Camera, Photos, Draw, Letters, Cards, Life cycles, each game), the daily limit, *Restart app*, *Shut down*. The same on/off switches are in the portal under *Parent controls*.
 - **Back to the desktop:** `bash ~/kidbox/v2/appliance.sh off && sudo reboot`
 - **Log:** `tail -30 ~/kidbox/v2/kidbox.log`
 
@@ -91,8 +91,10 @@ Camera and games pause the music (one thing at a time on a Pi 3); Play resumes w
 ## Learn (Montessori-style)
 Calm on purpose: wooden colours, no points, stars, timers or streaks, quiet speech, one thing at a time, and the activity corrects itself.
 - **Letters**, like sandpaper letters: a big letter on a blue (vowel) or pink (consonant) board. Tiago traces it with a finger; once it's traced, the box says the letter and a word ("a … apple" / "a … árbol"). **Aa** switches cursive (Playwrite US Trad, a school handwriting font, OFL licence) and print. 🔊 says it again, ↻ starts over, arrows go to the next letter. Spanish includes ñ.
-- **Picture cards**, like nomenclature cards: real photos you add in the portal (*Picture cards* → photo + English + Spanish word). 👁 *Look*: picture + word, tap to hear it. ▢▢▢ *Match*: a word on top and 3 pictures; a wrong tap just wobbles, the right one glows and is spoken.
-- Speech is offline (espeak-ng) and follows the screen language.
+- **Picture cards**, like Montessori nomenclature cards: a real photo + its word, in packs — **Sea animals** (octopus, whale, dolphin, shark, sea turtle, jellyfish, starfish, crab, seahorse, clownfish, seal, penguin), **Bugs** (ladybug, butterfly, ant, bee, caterpillar, grasshopper, dragonfly, beetle, spider, snail, firefly, mantis) and **Building** (hammer, screwdriver, saw, wrench, excavator, bulldozer, crane, dump truck, cement mixer, brick, ladder, tape measure). Words in English and Spanish. 👁 *Look*: picture + word, tap to hear it. ▢▢▢ *Match*: a word on top and 3 pictures; a wrong tap just wobbles, the right one glows and is spoken. Photos you add in the portal show up as a 4th pack, *My cards*.
+- **How it grows** (life cycles): pick plant, butterfly, sea turtle or frog; four mixed-up cards go in order on the line 1 → 2 → 3 → 4 (seed → sprout → plant → flower, egg → caterpillar → chrysalis → butterfly…). Each right card is named; a wrong one wobbles.
+- **Voice:** a natural offline voice (Piper; Amy in English, a Mexican-Spanish voice in Spanish), every word pre-recorded so it plays instantly. Falls back to espeak-ng if not installed.
+- **Install the voice + photos once** (Pi needs internet, ~5–10 min): `bash ~/kidbox/v2/install_learn.sh`, then `sudo systemctl restart kidbox`. Photos are each Wikipedia article's main photo (sources in `cards/packs/credits.json`); to swap one you don't like, replace the `.jpg` with your own, same name.
 
 ## Daily screen-time limit
 Parent mode or the portal: *Off / 10 / 15 / 20 / 30 / 45 / 60 min* a day. Videos, games, camera, photos and Learn count; **music never counts**. When time is up the box shows a calm night sky ("Time to rest") and only Music stays open. It resets at midnight.
@@ -111,7 +113,10 @@ Portal → *Add songs & stories* → paste `URL Name` rows → *Check size & spa
 |---|---|
 | `v2/kidbox.py` | Kids app (music, camera, photos, draw, games menu, sea animation, parent menu), 800×480 touch |
 | `v2/games.py` | Draw pad, Bricks, Fish Maze, Mole Dig, game sounds |
-| `v2/learn.py` | Learn: letter tracing, picture cards, offline speech |
+| `v2/learn.py` | Learn: letter tracing, picture cards, life cycles, speech |
+| `v2/learn_data.py` | Learn words (EN/ES), card packs, life cycles |
+| `v2/install_learn.sh` | Installs the Piper voice + downloads the card photos |
+| `v2/make_voice.py` · `v2/get_cards.py` | Pre-records the words · fetches the pack photos |
 | `v2/fonts/` | Playwrite US Trad cursive font (SIL Open Font License) |
 | `v2/setup.sh` | One-time setup |
 | `v2/appliance.sh` | `on`: boot straight into the app (no desktop) · `off`: back to the desktop |

@@ -63,8 +63,8 @@ WORDS = {
            "bricks": "Bricks", "maze": "Fish Maze", "dig": "Mole Dig", "digger": "Digger", "game_over": "Game over", "great": "Great job!",
            "level": "Level", "tap_start": "Tap to start!", "ready": "Ready?",
            "videos": "Videos", "no_videos": "No videos yet. Ask a grown-up!",
-           "learn": "Learn", "letters": "Letters", "cards": "Picture cards",
-           "no_cards": "Ask a grown-up to add picture cards", "letters_t": "Letters", "cards_t": "Picture cards",
+           "learn": "Learn", "letters": "Letters", "cards": "Cards", "cycles": "How it grows",
+           "no_cards": "Ask a grown-up to add picture cards", "letters_t": "Letters", "cards_t": "Cards", "cycles_t": "Life cycles",
            "rest": "Time to rest", "rest_sub": "Music is still here", "limit": "Daily limit",
            "off": "Off", "min": "min",
            "gate": "Grown-ups: what is", "hold_back": "Hold to go back",
@@ -79,8 +79,8 @@ WORDS = {
            "bricks": "Ladrillos", "maze": "Pez Laberinto", "dig": "Topo Excavador", "digger": "Digger", "game_over": "Fin del juego", "great": "¡Muy bien!",
            "level": "Nivel", "tap_start": "¡Toca para empezar!", "ready": "¿Listo?",
            "videos": "Videos", "no_videos": "Todavía no hay videos. ¡Pídele a un adulto!",
-           "learn": "Aprender", "letters": "Letras", "cards": "Tarjetas",
-           "no_cards": "Pídele a un adulto que agregue tarjetas", "letters_t": "Letras", "cards_t": "Tarjetas",
+           "learn": "Aprender", "letters": "Letras", "cards": "Tarjetas", "cycles": "Cómo crece",
+           "no_cards": "Pídele a un adulto que agregue tarjetas", "letters_t": "Letras", "cards_t": "Tarjetas", "cycles_t": "Ciclos",
            "rest": "Hora de descansar", "rest_sub": "La música sigue aquí", "limit": "Límite diario",
            "off": "No", "min": "min",
            "gate": "Adultos: ¿cuánto es", "hold_back": "Mantén presionado para volver",
@@ -96,7 +96,7 @@ DEFAULT_SETTINGS = {"lang": "en", "video_unlocked": False, "volume": 100, "mpv_a
                     "alsa_device": "plughw:CARD=Headphones,DEV=0", "disabled": [],
                     "daily_limit_min": 0, "letters_cursive": True}
 # things a parent can switch on/off (parent menu on the box, or the portal)
-ACTIVITIES = ["music", "videos", "camera", "photos", "draw", "letters", "cards", "bricks", "maze", "dig", "digger"]
+ACTIVITIES = ["music", "videos", "camera", "photos", "draw", "letters", "cards", "cycles", "bricks", "maze", "dig", "digger"]
 LIMITS = [0, 10, 15, 20, 30, 45, 60]                     # daily screen-time choices (minutes, 0 = no limit)
 USAGE = os.path.join(HERE, "usage.json")
 COUNTED = ("videos", "camera", "photos", "viewer", "games", "play", "learn")   # music is never counted
@@ -975,7 +975,7 @@ class KidBox:
     def start(self, cls):
         if cls is not games.DrawPad:
             self.pause_music()
-            if cls not in (learn.LetterTrace, learn.PictureCards):
+            if cls not in (learn.LetterTrace, learn.PictureCards, learn.LifeCycle):
                 games.audio_on()
         self.activity = cls(self)
         self.page = "play"
@@ -1052,7 +1052,7 @@ class KidBox:
                 if started_home and home.collidepoint(ev.pos):
                     a = self.activity
                     self.go("home" if isinstance(a, games.DrawPad) else
-                            "learn" if isinstance(a, (learn.LetterTrace, learn.PictureCards)) else "games")
+                            "learn" if isinstance(a, (learn.LetterTrace, learn.PictureCards, learn.LifeCycle)) else "games")
                     return True
             self.activity.handle(ev)
             return True
@@ -1414,23 +1414,33 @@ class KidBox:
         s.fill(learn.WOOD)
         self.home_button()
         entries = [(k, c) for k, c in learn.ACTIVITIES if self.allowed(k)]
+        n = max(1, len(entries))
+        tw = min(300, (W - 100) // n - 16)
         for i, (key, cls) in enumerate(entries):
-            r = pygame.Rect(90 + i * 330, 90, 300, 320)
+            r = pygame.Rect(0, 90, tw, 320)
+            r.centerx = int(W // 2 + 20 + (i - (n - 1) / 2) * (tw + 16))
             self.btn(r, lambda c=cls: self.start(c))
             rbox(s, WHITE, r, 30)
-            board = pygame.Rect(r.left + 40, r.top + 30, r.w - 80, 190)
+            board = pygame.Rect(r.left + 20, r.top + 30, r.w - 40, 190)
             if key == "letters":
                 rbox(s, learn.CONS_BOARD, board, 20, shadow=False)
                 f = pygame.font.Font(learn.CURSIVE_FONT, 120) if os.path.exists(learn.CURSIVE_FONT) else font(120)
                 img = f.render("a", True, learn.SAND)
                 s.blit(img, img.get_rect(center=board.center))
+            elif key == "cycles":
+                for j, stg in enumerate(("seed", "sprout", "flower")):
+                    cr = pygame.Rect(0, 0, 62, 80)
+                    cr.center = (board.left + board.w * (j + 0.5) / 3, board.centery + (j - 1) * -18)
+                    rbox(s, (250, 246, 236), cr, 10)
+                    learn.draw_stage(s, stg, cr.inflate(-8, -8))
             else:
                 for j in range(3):
-                    card = pygame.Rect(board.left + 10 + j * 62, board.top + 20 + (j % 2) * 16, 90, 130)
+                    card = pygame.Rect(0, board.top + 20 + (j % 2) * 16, 70, 130)
+                    card.centerx = board.centerx + (j - 1) * 52
                     rbox(s, (250, 246, 236), card, 10)
                     pygame.draw.rect(s, [CYAN, GREEN, ORANGE][j], card.inflate(-16, -50).move(0, -14), border_radius=6)
                     pygame.draw.rect(s, (180, 170, 150), (card.left + 14, card.bottom - 28, card.w - 28, 8), border_radius=4)
-            text(s, self.w(key), 32, INK, center=(r.centerx, r.bottom - 52), maxw=r.w - 20)
+            text(s, self.w(key), 30 if n < 3 else 26, INK, center=(r.centerx, r.bottom - 52), maxw=r.w - 16)
 
     def draw_rest(self, dt):
         """Screen time is up for today: a calm night sky, music still allowed."""

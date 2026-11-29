@@ -146,7 +146,7 @@ def restart_player():
 
 V2_SETTINGS = os.path.join(HERE, "v2", "settings.json")
 # things a parent can switch on/off (same keys as the kids app)
-ACTIVITIES = ["music", "videos", "camera", "photos", "draw", "letters", "cards", "bricks", "maze", "dig", "digger"]
+ACTIVITIES = ["music", "videos", "camera", "photos", "draw", "letters", "cards", "cycles", "bricks", "maze", "dig", "digger"]
 LIMITS = [0, 10, 15, 20, 30, 45, 60]
 CARD_DIR = os.path.join(HERE, "cards")
 CARDS_JSON = os.path.join(CARD_DIR, "cards.json")
@@ -524,7 +524,7 @@ const $=id=>document.getElementById(id);
 const COLORS=['g','g','g','g','y','y','r','r'];
 let libSongs=[],lastOled=-1,lastJob=0,curIndex=null,lastAlive=null,checkResult=null,addKind='audio',settings={};
 const ACTS=[['music','🎵 Music'],['videos','🎬 Videos'],['camera','📷 Camera'],['photos','🖼 Photos'],['draw','🖌 Draw'],
- ['letters','✍️ Letters (Learn)'],['cards','🃏 Picture cards (Learn)'],
+ ['letters','✍️ Letters (Learn)'],['cards','🃏 Picture cards (Learn)'],['cycles','🌱 How it grows (Learn)'],
  ['bricks','🧱 Bricks'],['maze','🐟 Fish Maze'],['dig','🐾 Mole Dig'],['digger','⛏ Digger']];
 function setKind(k){addKind=k;$('kAudio').className=k==='audio'?'pri':'';$('kVideo').className=k==='video'?'pri':'';
  $('pushLbl').style.display=k==='video'?'none':'';$('checkOut').classList.add('hide');checkResult=null;}
