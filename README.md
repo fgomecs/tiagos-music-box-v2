@@ -2,7 +2,7 @@
 
 Pi 3 + Waveshare 4.3" DSI capacitive touch (800×480) + PiSugar S Plus 5000 mAh + Pi camera. Touch only, no desktop: the Pi boots straight into the kids app. V1 (button + OLED) lives in [music-button-pi](https://github.com/fgomecs/music-button-pi) and is separate.
 
-**What Tiago gets:** music & stories with an animated sea (fish, turtle, jellyfish, octopus, crab, whale), a camera + photo gallery, finger painting, and 4 games (Bricks, Fish Maze, Mole Dig, and the real 1983 **Digger**). Parents manage everything from the web portal.
+**What Tiago gets:** music & stories with an animated sea (fish, turtle, jellyfish, octopus, crab, whale), full videos, a camera + photo gallery, finger painting, calm Montessori-style **Learn** activities (sandpaper-style letter tracing, picture cards), and 4 games (Bricks, Fish Maze, Mole Dig, and the real 1983 **Digger**). Parents switch each activity on/off and set a daily screen-time limit, on the box or from the web portal.
 
 ![V2 wiring diagram](docs/wiring-v2.png)
 
@@ -23,8 +23,10 @@ _Rendered from the real code (`v2/kidbox.py`, `v2/games.py`, `portal.py`) at the
 | <img src="docs/screenshots/v2-7-draw.png" width="260"> | <img src="docs/screenshots/v2-8-games.png" width="260"> | <img src="docs/screenshots/v2-9-bricks.png" width="260"> |
 | **Fish Maze** | **Mole Dig** | **Parent mode** (hold both top corners 3 s + sum) |
 | <img src="docs/screenshots/v2-10-maze.png" width="260"> | <img src="docs/screenshots/v2-11-dig.png" width="260"> | <img src="docs/screenshots/v2-12-parent.png" width="260"> |
-| **Videos** | | |
-| <img src="docs/screenshots/v2-13-videos.png" width="260"> | | |
+| **Videos** | **Learn** | **Letters** (traced → says "a … apple") |
+| <img src="docs/screenshots/v2-13-videos.png" width="260"> | <img src="docs/screenshots/v2-14-learn.png" width="260"> | <img src="docs/screenshots/v2-15-letters.png" width="260"> |
+| **Picture cards** (match) | **Time to rest** (daily limit reached) | |
+| <img src="docs/screenshots/v2-16-cards.png" width="260"> | <img src="docs/screenshots/v2-17-rest.png" width="260"> | |
 
 ### Web portal (http://&lt;pi-ip&gt;:8080)
 
@@ -72,7 +74,7 @@ Update later: `cd ~/kidbox && git pull --no-edit && sudo systemctl restart kidbo
 
 ### No-desktop (appliance) mode
 `v2/appliance.sh on` (default from setup) runs the app as a boot service (`kidbox.service`) on the bare screen: faster boot, more memory for games, restarts itself if it crashes. Pi Connect's remote shell, SSH and the portal keep working; Pi Connect screen sharing doesn't (no desktop).
-- **Parent mode:** hold **both top corners** (two fingers) for 3 s, answer the sum (a small child can't) → switch each activity on/off (Music, Videos, Camera, Photos, Draw, each game), *Restart app*, *Shut down*. The same on/off switches are in the portal under *Parent controls*.
+- **Parent mode:** hold **both top corners** (two fingers) for 3 s, answer the sum (a small child can't) → switch each activity on/off (Music, Videos, Camera, Photos, Draw, Letters, Picture cards, each game), the daily limit, *Restart app*, *Shut down*. The same on/off switches are in the portal under *Parent controls*.
 - **Back to the desktop:** `bash ~/kidbox/v2/appliance.sh off && sudo reboot`
 - **Log:** `tail -30 ~/kidbox/v2/kidbox.log`
 
@@ -86,8 +88,20 @@ Update later: `cd ~/kidbox && git pull --no-edit && sudo systemctl restart kidbo
 
 Camera and games pause the music (one thing at a time on a Pi 3); Play resumes where it stopped.
 
+## Learn (Montessori-style)
+Calm on purpose: wooden colours, no points, stars, timers or streaks, quiet speech, one thing at a time, and the activity corrects itself.
+- **Letters**, like sandpaper letters: a big letter on a blue (vowel) or pink (consonant) board. Tiago traces it with a finger; once it's traced, the box says the letter and a word ("a … apple" / "a … árbol"). **Aa** switches cursive (Playwrite US Trad, a school handwriting font, OFL licence) and print. 🔊 says it again, ↻ starts over, arrows go to the next letter. Spanish includes ñ.
+- **Picture cards**, like nomenclature cards: real photos you add in the portal (*Picture cards* → photo + English + Spanish word). 👁 *Look*: picture + word, tap to hear it. ▢▢▢ *Match*: a word on top and 3 pictures; a wrong tap just wobbles, the right one glows and is spoken.
+- Speech is offline (espeak-ng) and follows the screen language.
+
+## Daily screen-time limit
+Parent mode or the portal: *Off / 30 / 45 / 60 / 90 min* a day. Videos, games, camera, photos and Learn count; **music never counts**. When time is up the box shows a calm night sky ("Time to rest") and only Music stays open. It resets at midnight.
+
 ## Videos
 Portal → *Add songs, stories & videos* → **🎬 Videos** → paste `URL Name` rows → *Check* → *Download & add*. Videos are saved as 480p MP4 (the Pi 3 decodes that in hardware) in `videos/` with a thumbnail; they stay on the Pi (not in git). On the screen: **Videos** tile → tap one → it plays full screen. **Tap** = pause/play, **hold 1.5 s** = back to the list; it also returns by itself at the end. Delete videos from the portal.
+
+## Deleting
+Portal → **Library** → 🗑 next to a song (removes it from the list and deletes the mp3) · **Videos** → 🗑 under a video · **Picture cards** → 🗑 · **Tiago's photos** → 🗑.
 
 ## Adding songs & stories
 Portal → *Add songs & stories* → paste `URL Name` rows → *Check size & space* → *Download & add*. Or SSH: `python3 add_songs.py`. Songs (`song*.mp3`) and photos are not stored in git.
@@ -97,6 +111,8 @@ Portal → *Add songs & stories* → paste `URL Name` rows → *Check size & spa
 |---|---|
 | `v2/kidbox.py` | Kids app (music, camera, photos, draw, games menu, sea animation, parent menu), 800×480 touch |
 | `v2/games.py` | Draw pad, Bricks, Fish Maze, Mole Dig, game sounds |
+| `v2/learn.py` | Learn: letter tracing, picture cards, offline speech |
+| `v2/fonts/` | Playwrite US Trad cursive font (SIL Open Font License) |
 | `v2/setup.sh` | One-time setup |
 | `v2/appliance.sh` | `on`: boot straight into the app (no desktop) · `off`: back to the desktop |
 | `v2/install_digger.sh` | Builds the real Digger into `v2/bin/` |

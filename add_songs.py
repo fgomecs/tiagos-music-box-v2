@@ -415,6 +415,28 @@ def add_songs(items, log=print, progress=None):
     return added
 
 
+def delete_song(index):
+    """Remove song #index (0-based) from config.py, song_sources.json and the README, and delete its mp3."""
+    pin, songs, names = load_config()
+    if not (0 <= index < len(songs)):
+        raise ValueError("no such song")
+    path, name = songs.pop(index), names.pop(index)
+    shutil.copy(CONFIG, CONFIG + ".bak")
+    write_config(pin, songs, names)
+    sources = load_sources()
+    fn = os.path.basename(path)
+    if fn not in [os.path.basename(p) for p in songs]:          # not used by another entry
+        sources.pop(fn, None)
+        try:
+            os.remove(path if os.path.isabs(path) else os.path.join(PROJECT, path))
+        except FileNotFoundError:
+            pass
+    with open(SOURCES, "w") as f:
+        json.dump(sources, f, indent=2, ensure_ascii=False)
+    update_readme(songs, names, sources)
+    return name
+
+
 def git_push(message, log=print):
     if not os.path.isdir(os.path.join(PROJECT, ".git")):
         log("Not a git repo, skipped push")

@@ -146,7 +146,34 @@ def restart_player():
 
 V2_SETTINGS = os.path.join(HERE, "v2", "settings.json")
 # things a parent can switch on/off (same keys as the kids app)
-ACTIVITIES = ["music", "videos", "camera", "photos", "draw", "bricks", "maze", "dig", "digger"]
+ACTIVITIES = ["music", "videos", "camera", "photos", "draw", "letters", "cards", "bricks", "maze", "dig", "digger"]
+LIMITS = [0, 30, 45, 60, 90]
+CARD_DIR = os.path.join(HERE, "cards")
+CARDS_JSON = os.path.join(CARD_DIR, "cards.json")
+USAGE = os.path.join(HERE, "v2", "usage.json")
+
+
+def load_cards():
+    try:
+        with open(CARDS_JSON) as f:
+            return json.load(f)
+    except (FileNotFoundError, ValueError):
+        return []
+
+
+def save_cards(cards):
+    os.makedirs(CARD_DIR, exist_ok=True)
+    with open(CARDS_JSON, "w") as f:
+        json.dump(cards, f, indent=2, ensure_ascii=False)
+
+
+def usage_today():
+    try:
+        with open(USAGE) as f:
+            u = json.load(f)
+        return u.get("seconds", 0) if u.get("date") == time.strftime("%Y-%m-%d") else 0
+    except (FileNotFoundError, ValueError):
+        return 0
 
 
 def make_thumb(name):
@@ -214,7 +241,7 @@ class Handler(BaseHTTPRequestHandler):
                 files = sorted((f for f in os.listdir(PHOTO_DIR) if f.lower().endswith(".jpg")), reverse=True)
             except FileNotFoundError:
                 files = []
-            self.send(200, {"photos": files, "v2": V2, "settings": v2_settings()})
+            self.send(200, {"photos": files, "v2": V2, "settings": v2_settings(), "used_min": int(usage_today() // 60)})
         elif path.startswith("/photo/") or path.startswith("/thumb/"):
             name = os.path.basename(path.split("/", 2)[2])
             folder = PHOTO_DIR if path.startswith("/photo/") else os.path.join(PHOTO_DIR, ".thumbs")
@@ -226,6 +253,15 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(200, f.read(), "image/jpeg")
             except (FileNotFoundError, IsADirectoryError):
                 self.send(404, {"error": "no such photo"})
+        elif path == "/api/cards":
+            self.send(200, {"cards": load_cards()})
+        elif path.startswith("/card/"):
+            fp = os.path.join(CARD_DIR, os.path.basename(path[6:]))
+            try:
+                with open(fp, "rb") as f:
+                    self.send(200, f.read(), "image/jpeg")
+            except (FileNotFoundError, IsADirectoryError):
+                self.send(404, {"error": "no card"})
         elif path == "/api/videos":
             self.send(200, lib.video_library())
         elif path.startswith("/vthumb/"):
@@ -264,6 +300,40 @@ class Handler(BaseHTTPRequestHandler):
                 except FileNotFoundError:
                     pass
             return self.send(200, {"ok": True})
+        if path == "/api/songs/delete":
+            try:
+                name = lib.delete_song(int(data.get("index", -1)))
+            except (ValueError, TypeError) as e:
+                return self.send(400, {"error": str(e)})
+            if data.get("push"):
+                threading.Thread(target=lib.git_push, args=(f"Remove song: {name}",), daemon=True).start()
+            restart_player()
+            return self.send(200, {"ok": True, "removed": name})
+        if path == "/api/cards/add":
+            import base64
+            img = str(data.get("img", ""))
+            en, es = str(data.get("en", "")).strip()[:40], str(data.get("es", "")).strip()[:40]
+            if not img.startswith("data:image/jpeg;base64,") or not (en or es):
+                return self.send(400, {"error": "need a picture and a word"})
+            cards = load_cards()
+            n = 1
+            used = {c["file"] for c in cards}
+            while f"card{n}.jpg" in used or os.path.exists(os.path.join(CARD_DIR, f"card{n}.jpg")):
+                n += 1
+            os.makedirs(CARD_DIR, exist_ok=True)
+            with open(os.path.join(CARD_DIR, f"card{n}.jpg"), "wb") as f:
+                f.write(base64.b64decode(img.split(",", 1)[1]))
+            cards.append({"file": f"card{n}.jpg", "en": en, "es": es})
+            save_cards(cards)
+            return self.send(200, {"ok": True})
+        if path == "/api/cards/delete":
+            name = os.path.basename(str(data.get("file", "")))
+            save_cards([c for c in load_cards() if c["file"] != name])
+            try:
+                os.remove(os.path.join(CARD_DIR, name))
+            except FileNotFoundError:
+                pass
+            return self.send(200, {"ok": True})
         if path == "/api/videos/delete":
             lib.delete_video(str(data.get("file", "")))
             musicstate.send_cmd("reload")
@@ -272,6 +342,8 @@ class Handler(BaseHTTPRequestHandler):
             st = v2_settings()
             if data.get("lang") in ("en", "es"):
                 st["lang"] = data["lang"]
+            if data.get("daily_limit_min") in LIMITS:
+                st["daily_limit_min"] = data["daily_limit_min"]
             if isinstance(data.get("disabled"), list):
                 st["disabled"] = [str(k) for k in data["disabled"] if str(k) in ACTIVITIES]
             with open(V2_SETTINGS, "w") as f:
@@ -421,10 +493,22 @@ label{color:var(--mut);font-size:13px}
   <div class="photos" id="videos"></div>
  </section>
 
+ <section class="card hide" id="cardsCard">
+  <h2>Picture cards (Learn)</h2>
+  <div class="sub" style="margin-bottom:8px">Real photos of real things, with the word in English and Spanish. Tiago taps a picture to hear the word, or finds the picture that goes with a word.</div>
+  <div class="row" style="margin:0 0 10px">
+   <input type="file" id="cardFile" accept="image/*" style="color:var(--mut)">
+   <input class="nm" id="cardEn" placeholder="English (dog)" style="width:150px">
+   <input class="nm" id="cardEs" placeholder="Español (perro)" style="width:150px">
+   <button class="pri" onclick="addCard()">Add card</button></div>
+  <div class="photos" id="cards"></div>
+ </section>
+
  <section class="card hide" id="parentCard">
   <h2>Parent controls</h2>
   <div class="sub" style="margin-bottom:10px">What Tiago can open on the screen. (On the box itself: hold both top corners with two fingers for 3 s, then answer the sum.)</div>
   <div id="toggles" style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px"></div>
+  <div class="row"><span class="sub">Screen time a day (music never counts):</span><span id="limits"></span><span class="sub" id="used"></span></div>
  </section>
 
  <section class="card full hide" id="photoCard">
@@ -438,8 +522,9 @@ label{color:var(--mut);font-size:13px}
 <script>
 const $=id=>document.getElementById(id);
 const COLORS=['g','g','g','g','y','y','r','r'];
-let lastOled=-1,lastJob=0,curIndex=null,lastAlive=null,checkResult=null,addKind='audio',settings={};
+let libSongs=[],lastOled=-1,lastJob=0,curIndex=null,lastAlive=null,checkResult=null,addKind='audio',settings={};
 const ACTS=[['music','🎵 Music'],['videos','🎬 Videos'],['camera','📷 Camera'],['photos','🖼 Photos'],['draw','🖌 Draw'],
+ ['letters','✍️ Letters (Learn)'],['cards','🃏 Picture cards (Learn)'],
  ['bricks','🧱 Bricks'],['maze','🐟 Fish Maze'],['dig','🐾 Mole Dig'],['digger','⛏ Digger']];
 function setKind(k){addKind=k;$('kAudio').className=k==='audio'?'pri':'';$('kVideo').className=k==='video'?'pri':'';
  $('pushLbl').style.display=k==='video'?'none':'';$('checkOut').classList.add('hide');checkResult=null;}
@@ -453,6 +538,25 @@ function drawToggles(){
  const off=new Set(settings.disabled||[]);
  $('toggles').innerHTML=ACTS.map(([k,l])=>`<label style="display:flex;gap:8px;align-items:center;background:#1d2238;padding:8px 10px;border-radius:9px;color:var(--txt)"><input type="checkbox" ${off.has(k)?'':'checked'} onchange="toggleAct('${k}',this.checked)"> ${l}</label>`).join('');
 }
+function drawLimits(){
+ const cur=settings.daily_limit_min||0;
+ $('limits').innerHTML=[0,30,45,60,90].map(m=>`<button class="${m===cur?'pri':''}" onclick="setLimit(${m})">${m?m+' min':'No limit'}</button>`).join(' ');
+}
+async function setLimit(m){const r=await api('/api/settings',{daily_limit_min:m});settings=r.settings;drawLimits();}
+async function loadCards(){
+ const C=await api('/api/cards');$('cardsCard').classList.remove('hide');
+ $('cards').innerHTML=C.cards.map(c=>`<figure><img loading="lazy" src="/card/${c.file}"><figcaption><span>${esc(c.en)}${c.en&&c.es?' · ':''}${esc(c.es)}</span><a href="#" onclick="delCard('${c.file}');return false">🗑</a></figcaption></figure>`).join('')||'<span class="sub">No cards yet.</span>';
+}
+async function addCard(){
+ const f=$('cardFile').files[0];if(!f){alert('Choose a photo first');return;}
+ const en=$('cardEn').value.trim(),es=$('cardEs').value.trim();if(!en&&!es){alert('Type the word');return;}
+ const img=await new Promise(res=>{const im=new Image();im.onload=()=>{const k=Math.min(1,800/Math.max(im.width,im.height));
+  const c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);
+  c.getContext('2d').drawImage(im,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',0.85));};im.src=URL.createObjectURL(f);});
+ const r=await api('/api/cards/add',{img,en,es});if(!r.ok){alert(r.error);return;}
+ $('cardFile').value='';$('cardEn').value='';$('cardEs').value='';loadCards();
+}
+async function delCard(f){if(confirm('Delete this card?')){await api('/api/cards/delete',{file:f});loadCards();}}
 async function toggleAct(k,on){
  const off=new Set(settings.disabled||[]);on?off.delete(k):off.add(k);
  const r=await api('/api/settings',{disabled:[...off]});settings=r.settings;drawToggles();
@@ -483,17 +587,23 @@ async function tick(){
 }
 function markCurrent(){document.querySelectorAll('#lib tr').forEach((tr,i)=>tr.classList.toggle('cur',i===curIndex));}
 async function loadLib(){
- const L=await api('/api/library');
+ const L=await api('/api/library');libSongs=L.songs;
  $('sCount').textContent=L.count;$('sTotal').textContent=L.total_mb+' MB';
  $('sFree').textContent=(L.free_mb/1024).toFixed(1)+' GB';$('sSafe').textContent=L.safety_mb;
  $('cap').innerHTML=L.capacity.map(c=>`<div><b>${c.more.toLocaleString()}</b><span>@ ${c.avg_mb} MB</span></div>`).join('');
  $('capAvg').textContent=L.capacity_at_current_avg!=null?`At your current average (${L.avg_mb} MB): ~${L.capacity_at_current_avg.toLocaleString()} more`:'';
- $('lib').innerHTML=L.songs.map(s=>`<tr><td class="n">${s.index+1}</td><td>${esc(s.name)}${s.missing?' <span class="miss">missing file</span>':''}${s.source?` <a href="${esc(s.source)}" target="_blank" style="color:var(--mut);text-decoration:none">↗</a>`:''}</td><td class="mb">${s.mb} MB</td><td><button class="play" onclick="cmd('play ${s.index}')">▶</button></td></tr>`).join('');
+ $('lib').innerHTML=L.songs.map(s=>`<tr><td class="n">${s.index+1}</td><td>${esc(s.name)}${s.missing?' <span class="miss">missing file</span>':''}${s.source?` <a href="${esc(s.source)}" target="_blank" style="color:var(--mut);text-decoration:none">↗</a>`:''}</td><td class="mb">${s.mb} MB</td><td style="white-space:nowrap"><button class="play" onclick="cmd('play ${s.index}')">▶</button> <button class="play" title="Delete" onclick="delSong(${s.index})">🗑</button></td></tr>`).join('');
  markCurrent();
 }
 let jobTimer=null;
 function watchJob(){clearInterval(jobTimer);jobTimer=setInterval(async()=>{const j=await pollJob();if(j&&!j.running){clearInterval(jobTimer);}},700);}
 function cmd(c){api('/api/cmd',{cmd:c});}
+async function delSong(i){
+ const name=(libSongs[i]||{}).name||('#'+(i+1));
+ if(!confirm(`Delete "${name}" from the music box? The mp3 file is deleted too.`))return;
+ const r=await api('/api/songs/delete',{index:i,push:$('push').checked});
+ if(!r.ok){alert(r.error);return;}loadLib();
+}
 function restart(){api('/api/restart',{});$('pill').textContent='restarting…';}
 async function check(){
  const r=await api('/api/check',{text:$('rows').value,kind:addKind});
@@ -542,14 +652,15 @@ async function loadPhotos(){
  const P=await api('/api/photos');if(!P.v2)return;
  $('photoCard').classList.remove('hide');
  $('photoCount').textContent=P.photos.length+' photo'+(P.photos.length===1?'':'s');
- settings=P.settings;$('parentCard').classList.remove('hide');drawToggles();
+ settings=P.settings;$('parentCard').classList.remove('hide');drawToggles();drawLimits();
+ $('used').textContent=`· used today: ${P.used_min} min`;
  $('langEn').className=P.settings.lang==='en'?'pri':'';$('langEs').className=P.settings.lang==='es'?'pri':'';
  $('photos').innerHTML=P.photos.map(f=>{const d=f.slice(4,12),t=f.slice(13,17);
   return `<figure><img loading="lazy" src="/thumb/${f}" onclick="window.open('/photo/${f}')"><figcaption>${d.slice(4,6)}/${d.slice(6,8)} ${t.slice(0,2)}:${t.slice(2,4)}<span><a href="/photo/${f}" download>⬇</a> &nbsp;<a href="#" onclick="delPhoto('${f}');return false">🗑</a></span></figcaption></figure>`}).join('')||'<span class="sub">No photos yet.</span>';
 }
 async function delPhoto(f){if(confirm('Delete this photo?')){await api('/api/photos/delete',{name:f});loadPhotos();}}
 async function setLang(l){await api('/api/settings',{lang:l});loadPhotos();}
-loadLib();tick();loadPhotos();loadVideos();setInterval(tick,1000);setInterval(loadLib,15000);setInterval(loadPhotos,20000);
+loadLib();tick();loadPhotos();loadVideos();loadCards();setInterval(tick,1000);setInterval(loadLib,15000);setInterval(loadPhotos,20000);
 </script></body></html>
 """
 
