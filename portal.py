@@ -50,8 +50,9 @@ def start_job(kind, fn, *args):
     return True
 
 
-def job_check(log, text):
-    rows, dup = lib.split_known(lib.parse_rows(text))
+def job_check(log, text, kind="audio"):
+    video = kind == "video"
+    rows, dup = (lib.split_known_videos if video else lib.split_known)(lib.parse_rows(text))
     for u, n, fn in dup:
         log(f"Skip (already in library as {fn}): {n or u}")
     if not rows:
@@ -72,6 +73,8 @@ def job_check(log, text):
             failed.append(r)
         else:
             r["name"] = name or r["title"]
+            if video:
+                r["mp3"] = r["video"]                 # size check uses the video size
             r["mp3_mb"] = round(lib.mb(r["mp3"]), 1)
             r["length"] = lib.fmt_time(r["duration"])
             log(f"  OK {r['length']}  ~{r['mp3_mb']} MB")
@@ -80,12 +83,18 @@ def job_check(log, text):
     fit = lib.fit_check(probed) if probed else None
     if fit:
         log("FITS" if fit["fits"] else "DOES NOT FIT")
-    return {"probed": probed, "failed": failed, "fit": fit}
+    return {"probed": probed, "failed": failed, "fit": fit, "kind": kind}
 
 
-def job_add(log, items, push):
+def job_add(log, items, push, kind="audio"):
     def progress(i, n, pct, name, stage):
         JOB["progress"] = {"i": i, "n": n, "pct": round(pct, 1), "name": name, "stage": stage}
+    if kind == "video":
+        added = lib.add_videos([(i["url"], i["name"]) for i in items], log, progress)
+        JOB["progress"] = None
+        log(f"Added {len(added)} video(s)." if added else "Nothing downloaded; nothing changed.")
+        musicstate.send_cmd("reload")
+        return {"added": len(added)}
     added = lib.add_songs([(i["url"], i["name"]) for i in items], log, progress)
     JOB["progress"] = None
     if not added:
@@ -136,6 +145,8 @@ def restart_player():
 
 
 V2_SETTINGS = os.path.join(HERE, "v2", "settings.json")
+# things a parent can switch on/off (same keys as the kids app)
+ACTIVITIES = ["music", "videos", "camera", "photos", "draw", "bricks", "maze", "dig", "digger"]
 
 
 def make_thumb(name):
@@ -215,6 +226,15 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(200, f.read(), "image/jpeg")
             except (FileNotFoundError, IsADirectoryError):
                 self.send(404, {"error": "no such photo"})
+        elif path == "/api/videos":
+            self.send(200, lib.video_library())
+        elif path.startswith("/vthumb/"):
+            fp = os.path.join(lib.VIDEO_DIR, os.path.basename(path[8:]))
+            try:
+                with open(fp, "rb") as f:
+                    self.send(200, f.read(), "image/jpeg")
+            except (FileNotFoundError, IsADirectoryError):
+                self.send(404, {"error": "no thumbnail"})
         elif path == "/oled.png":
             try:
                 with open(musicstate.OLED, "rb") as f:
@@ -244,10 +264,16 @@ class Handler(BaseHTTPRequestHandler):
                 except FileNotFoundError:
                     pass
             return self.send(200, {"ok": True})
+        if path == "/api/videos/delete":
+            lib.delete_video(str(data.get("file", "")))
+            musicstate.send_cmd("reload")
+            return self.send(200, {"ok": True})
         if path == "/api/settings":
             st = v2_settings()
             if data.get("lang") in ("en", "es"):
                 st["lang"] = data["lang"]
+            if isinstance(data.get("disabled"), list):
+                st["disabled"] = [str(k) for k in data["disabled"] if str(k) in ACTIVITIES]
             with open(V2_SETTINGS, "w") as f:
                 json.dump(st, f, indent=2)
             musicstate.send_cmd("reload")
@@ -256,13 +282,15 @@ class Handler(BaseHTTPRequestHandler):
             threading.Thread(target=restart_player, daemon=True).start()
             return self.send(200, {"ok": True})
         if path == "/api/check":
-            ok = start_job("check", job_check, data.get("text", ""))
+            kind = "video" if data.get("kind") == "video" else "audio"
+            ok = start_job("check", job_check, data.get("text", ""), kind)
             return self.send(200 if ok else 409, {"ok": ok, "error": None if ok else "busy"})
         if path == "/api/add":
             items = [i for i in data.get("items", []) if i.get("url") and i.get("name")]
             if not items:
                 return self.send(400, {"error": "nothing to add"})
-            ok = start_job("add", job_add, items, bool(data.get("push")))
+            kind = "video" if data.get("kind") == "video" else "audio"
+            ok = start_job("add", job_add, items, bool(data.get("push")), kind)
             return self.send(200 if ok else 409, {"ok": ok, "error": None if ok else "busy"})
         self.send(404, {"error": "not found"})
 
@@ -366,7 +394,9 @@ label{color:var(--mut);font-size:13px}
  </section>
 
  <section class="card">
-  <h2>Add songs &amp; stories</h2>
+  <h2>Add songs, stories &amp; videos</h2>
+  <div class="row" style="margin:0 0 8px"><button id="kAudio" class="pri" onclick="setKind('audio')">🎵 Songs &amp; stories (sound only)</button>
+   <button id="kVideo" onclick="setKind('video')">🎬 Videos (picture + sound)</button></div>
   <div class="sub">One per line: <code>YouTube-URL Name</code></div>
   <textarea id="rows" placeholder="https://www.youtube.com/watch?v=abc123 Leaf Thief&#10;https://www.youtube.com/watch?v=def456 Snow Thief"></textarea>
   <div class="row"><button class="pri" id="bCheck" onclick="check()">Check size &amp; space</button><span class="sub" id="jobmsg"></span></div>
@@ -374,7 +404,7 @@ label{color:var(--mut);font-size:13px}
    <div id="verdict" class="verdict"></div>
    <table><thead><tr><th>Name on screen</th><th>Length</th><th style="text-align:right">~Size</th></tr></thead><tbody id="probed"></tbody></table>
    <div class="row"><button class="pri" id="bAdd" onclick="add()">Download &amp; add</button>
-    <label><input type="checkbox" id="push" checked> push to GitHub</label></div>
+    <label id="pushLbl"><input type="checkbox" id="push" checked> push to GitHub</label></div>
   </div>
   <div class="prog hide" id="prog">
    <div class="lbl"><span id="pName">—</span><span id="pPct"></span></div>
@@ -383,6 +413,18 @@ label{color:var(--mut);font-size:13px}
    <div class="bar"><i id="pAllFill"></i></div>
   </div>
   <div class="log hide" id="log"></div>
+ </section>
+
+ <section class="card hide" id="videoCard">
+  <h2>Videos</h2>
+  <div class="sub" id="videoCount" style="margin-bottom:10px"></div>
+  <div class="photos" id="videos"></div>
+ </section>
+
+ <section class="card hide" id="parentCard">
+  <h2>Parent controls</h2>
+  <div class="sub" style="margin-bottom:10px">What Tiago can open on the screen. (On the box itself: hold the top-left corner 3 s, then answer the sum.)</div>
+  <div id="toggles" style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px"></div>
  </section>
 
  <section class="card full hide" id="photoCard">
@@ -396,7 +438,25 @@ label{color:var(--mut);font-size:13px}
 <script>
 const $=id=>document.getElementById(id);
 const COLORS=['g','g','g','g','y','y','r','r'];
-let lastOled=-1,lastJob=0,curIndex=null,lastAlive=null,checkResult=null;
+let lastOled=-1,lastJob=0,curIndex=null,lastAlive=null,checkResult=null,addKind='audio',settings={};
+const ACTS=[['music','🎵 Music'],['videos','🎬 Videos'],['camera','📷 Camera'],['photos','🖼 Photos'],['draw','🖌 Draw'],
+ ['bricks','🧱 Bricks'],['maze','🐟 Fish Maze'],['dig','🐾 Mole Dig'],['digger','⛏ Digger']];
+function setKind(k){addKind=k;$('kAudio').className=k==='audio'?'pri':'';$('kVideo').className=k==='video'?'pri':'';
+ $('pushLbl').style.display=k==='video'?'none':'';$('checkOut').classList.add('hide');checkResult=null;}
+async function loadVideos(){
+ const V=await api('/api/videos');$('videoCard').classList.remove('hide');
+ $('videoCount').textContent=V.count+' video'+(V.count===1?'':'s')+' · '+V.total_mb+' MB';
+ $('videos').innerHTML=V.videos.map(v=>`<figure>${v.thumb?`<img loading="lazy" src="/vthumb/${v.thumb}">`:'<div style="aspect-ratio:4/3;display:grid;place-items:center">🎬</div>'}<figcaption><span>${esc(v.name)}${v.missing?' <span class="miss">missing</span>':''}</span><a href="#" onclick="delVideo('${v.file}');return false">🗑</a></figcaption></figure>`).join('')||'<span class="sub">No videos yet. Add some above with 🎬 Videos.</span>';
+}
+async function delVideo(f){if(confirm('Delete this video?')){await api('/api/videos/delete',{file:f});loadVideos();}}
+function drawToggles(){
+ const off=new Set(settings.disabled||[]);
+ $('toggles').innerHTML=ACTS.map(([k,l])=>`<label style="display:flex;gap:8px;align-items:center;background:#1d2238;padding:8px 10px;border-radius:9px;color:var(--txt)"><input type="checkbox" ${off.has(k)?'':'checked'} onchange="toggleAct('${k}',this.checked)"> ${l}</label>`).join('');
+}
+async function toggleAct(k,on){
+ const off=new Set(settings.disabled||[]);on?off.delete(k):off.add(k);
+ const r=await api('/api/settings',{disabled:[...off]});settings=r.settings;drawToggles();
+}
 $('leds').innerHTML=COLORS.map(c=>`<div class="led ${c}"></div>`).join('');
 const api=(p,b)=>fetch(p,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:{}).then(r=>r.json());
 const fmt=s=>`${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;
@@ -436,13 +496,13 @@ function watchJob(){clearInterval(jobTimer);jobTimer=setInterval(async()=>{const
 function cmd(c){api('/api/cmd',{cmd:c});}
 function restart(){api('/api/restart',{});$('pill').textContent='restarting…';}
 async function check(){
- const r=await api('/api/check',{text:$('rows').value});
+ const r=await api('/api/check',{text:$('rows').value,kind:addKind});
  if(!r.ok){$('jobmsg').textContent=r.error;return;}
  $('checkOut').classList.add('hide');checkResult=null;watchJob();
 }
 async function add(){
  const items=checkResult.probed.map((p,i)=>({url:p.url,name:document.querySelectorAll('#probed input')[i].value.trim()||p.title}));
- const r=await api('/api/add',{items,push:$('push').checked});
+ const r=await api('/api/add',{items,push:addKind==='audio'&&$('push').checked,kind:checkResult.kind||addKind});
  if(!r.ok){$('jobmsg').textContent=r.error;return;}
  $('bAdd').disabled=true;watchJob();
 }
@@ -475,20 +535,21 @@ async function pollJob(){
    $('verdict').textContent=(f.fits?'✅ Fits: ':'❌ Does not fit: ')+`~${f.total_mb.toFixed(1)} MB needed, ${Math.round(f.free_mb)} MB free`+(j.result.failed.length?` · ${j.result.failed.length} link(s) failed`:'');
    $('bAdd').disabled=!f.fits;$('checkOut').classList.remove('hide');}
  }
- if(j.kind==='add'&&j.result){$('bAdd').disabled=false;$('checkOut').classList.add('hide');$('rows').value='';loadLib();}
+ if(j.kind==='add'&&j.result){$('bAdd').disabled=false;$('checkOut').classList.add('hide');$('rows').value='';loadLib();loadVideos();}
  return j;
 }
 async function loadPhotos(){
  const P=await api('/api/photos');if(!P.v2)return;
  $('photoCard').classList.remove('hide');
  $('photoCount').textContent=P.photos.length+' photo'+(P.photos.length===1?'':'s');
+ settings=P.settings;$('parentCard').classList.remove('hide');drawToggles();
  $('langEn').className=P.settings.lang==='en'?'pri':'';$('langEs').className=P.settings.lang==='es'?'pri':'';
  $('photos').innerHTML=P.photos.map(f=>{const d=f.slice(4,12),t=f.slice(13,17);
   return `<figure><img loading="lazy" src="/thumb/${f}" onclick="window.open('/photo/${f}')"><figcaption>${d.slice(4,6)}/${d.slice(6,8)} ${t.slice(0,2)}:${t.slice(2,4)}<span><a href="/photo/${f}" download>⬇</a> &nbsp;<a href="#" onclick="delPhoto('${f}');return false">🗑</a></span></figcaption></figure>`}).join('')||'<span class="sub">No photos yet.</span>';
 }
 async function delPhoto(f){if(confirm('Delete this photo?')){await api('/api/photos/delete',{name:f});loadPhotos();}}
 async function setLang(l){await api('/api/settings',{lang:l});loadPhotos();}
-loadLib();tick();loadPhotos();setInterval(tick,1000);setInterval(loadLib,15000);setInterval(loadPhotos,20000);
+loadLib();tick();loadPhotos();loadVideos();setInterval(tick,1000);setInterval(loadLib,15000);setInterval(loadPhotos,20000);
 </script></body></html>
 """
 

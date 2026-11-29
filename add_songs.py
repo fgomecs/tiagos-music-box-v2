@@ -31,6 +31,12 @@ SOURCES = os.path.join(PROJECT, "song_sources.json")
 
 MP3_KBPS = 160          # conservative estimate for yt-dlp's default mp3 quality
 SRC_KBPS = 160          # downloaded audio kept until converted
+VIDEO_KBPS = 1100       # estimate for 480p H.264 + AAC when YouTube gives no size
+VIDEO_DIR = os.path.join(PROJECT, "videos")
+VIDEOS = os.path.join(VIDEO_DIR, "videos.json")
+# 480p H.264 (the Pi 3 decodes it in hardware) + AAC audio, as one .mp4
+VIDEO_FMT = ("bv*[height<=480][vcodec^=avc1]+ba[ext=m4a]/b[height<=480][ext=mp4]/"
+             "bv*[height<=480]+ba/b[height<=480]/b")
 SAFETY_MB = 500         # always leave this much free on the SD card
 CAPACITY_SIZES = [1, 2, 5, 10, 15, 20]   # "average MB per song/story" scenarios
 README_START = "<!-- SONGS:START -->"
@@ -121,15 +127,21 @@ def probe(url):
     info = json.loads(r.stdout)
     dur = info.get("duration") or 0
     src = 0
+    vid = 0
     for f in info.get("formats", []):
+        size = f.get("filesize") or f.get("filesize_approx") or 0
         if f.get("vcodec") == "none" and f.get("acodec") not in (None, "none"):
-            src = max(src, f.get("filesize") or f.get("filesize_approx") or 0)
+            src = max(src, size)
+        elif (f.get("height") or 0) <= 480 and str(f.get("vcodec", "")).startswith("avc1"):
+            vid = max(vid, size)                     # the 480p H.264 picture we'd download
+    video = (vid + src) if vid else dur * VIDEO_KBPS * 1000 / 8
     return {
         "url": url,
         "title": info.get("title") or url,
         "duration": dur,
         "mp3": dur * MP3_KBPS * 1000 / 8,
         "src": src or dur * SRC_KBPS * 1000 / 8,
+        "video": video,
     }
 
 
@@ -244,6 +256,109 @@ def download(url, number, log=print, progress=None):
             log("    " + line)
     p.wait()
     return path if p.returncode == 0 and os.path.exists(path) else None
+
+
+# ---------------------------------------------------------------- videos
+def load_videos():
+    """[{file, name, url, thumb}] in the order they were added."""
+    try:
+        with open(VIDEOS) as f:
+            return json.load(f)
+    except (FileNotFoundError, ValueError):
+        return []
+
+
+def save_videos(videos):
+    os.makedirs(VIDEO_DIR, exist_ok=True)
+    with open(VIDEOS, "w") as f:
+        json.dump(videos, f, indent=2)
+
+
+def split_known_videos(rows):
+    known = {v["url"]: v["file"] for v in load_videos()}
+    new = [r for r in rows if r[0] not in known]
+    dup = [(u, n, known[u]) for u, n in rows if u in known]
+    return new, dup
+
+
+def video_library():
+    out, total = [], 0
+    for i, v in enumerate(load_videos()):
+        fp = os.path.join(VIDEO_DIR, v["file"])
+        size = os.path.getsize(fp) if os.path.exists(fp) else 0
+        total += size
+        out.append(dict(v, index=i, mb=round(mb(size), 1), missing=size == 0))
+    return {"videos": out, "count": len(out), "total_mb": round(mb(total), 1)}
+
+
+def download_video(url, number, log=print, progress=None):
+    """Download one video as videos/videoN.mp4 (+ videoN.jpg thumbnail). Returns filename or None."""
+    os.makedirs(VIDEO_DIR, exist_ok=True)
+    out = os.path.join(VIDEO_DIR, f"video{number}.%(ext)s")
+    p = subprocess.Popen([YTDLP, "-f", VIDEO_FMT, "--merge-output-format", "mp4", "--no-playlist",
+                          "--no-warnings", "--newline", "--write-thumbnail", "--convert-thumbnails", "jpg",
+                          "-o", out, url], env=ENV, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    last, part = -1, 0
+    for line in p.stdout:
+        line = line.rstrip()
+        if "[download] Destination" in line and not line.endswith((".jpg", ".webp", ".png")):
+            part += 1                                  # picture first, then the sound
+        if "[download]" in line and "%" in line:
+            m = re.search(r"(\d+(?:\.\d+)?)%", line)
+            if m:
+                pct = float(m.group(1))
+                pct = pct * 0.85 if part <= 1 else 85 + pct * 0.15     # video stream is most of it
+                if progress:
+                    progress(pct, "download")
+                if int(pct) // 25 != last:
+                    last = int(pct) // 25
+                    log(f"    {int(pct)}%")
+        elif "[Merger]" in line or "[FixupM" in line:
+            if progress:
+                progress(100.0, "convert")
+            log("    putting picture and sound together...")
+        elif line.startswith("ERROR"):
+            log("    " + line)
+    p.wait()
+    fn = f"video{number}.mp4"
+    return fn if p.returncode == 0 and os.path.exists(os.path.join(VIDEO_DIR, fn)) else None
+
+
+def add_videos(items, log=print, progress=None):
+    """items = [(url, name)] -> downloads into videos/, updates videos.json. Returns added list."""
+    videos = load_videos()
+    used = {int(m.group(1)) for v in videos for m in [re.fullmatch(r"video(\d+)\.mp4", v["file"])] if m}
+    n, added, total = 1, [], len(items)
+    for i, (url, name) in enumerate(items):
+        while n in used:
+            n += 1
+        used.add(n)
+        log(f"Downloading video {name} -> video{n}.mp4")
+        if progress:
+            progress(i, total, 0.0, name, "download")
+        cb = (lambda pct, stage, i=i, name=name: progress(i, total, pct, name, stage)) if progress else None
+        fn = download_video(url, n, log, cb)
+        if not fn:
+            log(f"  FAILED: {name}")
+            continue
+        thumb = f"video{n}.jpg"
+        videos.append({"file": fn, "name": name, "url": url,
+                       "thumb": thumb if os.path.exists(os.path.join(VIDEO_DIR, thumb)) else ""})
+        save_videos(videos)
+        added.append((fn, name))
+    return added
+
+
+def delete_video(file):
+    file = os.path.basename(file)
+    videos = [v for v in load_videos() if v["file"] != file]
+    save_videos(videos)
+    stem = os.path.splitext(file)[0]
+    for ext in (".mp4", ".jpg", ".webp"):
+        try:
+            os.remove(os.path.join(VIDEO_DIR, stem + ext))
+        except FileNotFoundError:
+            pass
 
 
 def update_readme(songs, names, sources):

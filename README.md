@@ -21,8 +21,10 @@ _Rendered from the real code (`v2/kidbox.py`, `v2/games.py`, `portal.py`) at the
 | <img src="docs/screenshots/v2-4-camera.png" width="260"> | <img src="docs/screenshots/v2-5-photos.png" width="260"> | <img src="docs/screenshots/v2-6-viewer.png" width="260"> |
 | **Draw** | **Games** | **Bricks** |
 | <img src="docs/screenshots/v2-7-draw.png" width="260"> | <img src="docs/screenshots/v2-8-games.png" width="260"> | <img src="docs/screenshots/v2-9-bricks.png" width="260"> |
-| **Fish Maze** | **Mole Dig** | **Parent menu** (hold top-left 5 s) |
+| **Fish Maze** | **Mole Dig** | **Parent mode** (hold top-left 3 s + sum) |
 | <img src="docs/screenshots/v2-10-maze.png" width="260"> | <img src="docs/screenshots/v2-11-dig.png" width="260"> | <img src="docs/screenshots/v2-12-parent.png" width="260"> |
+| **Videos** | | |
+| <img src="docs/screenshots/v2-13-videos.png" width="260"> | | |
 
 ### Web portal (http://&lt;pi-ip&gt;:8080)
 
@@ -70,7 +72,7 @@ Update later: `cd ~/kidbox && git pull --no-edit && sudo systemctl restart kidbo
 
 ### No-desktop (appliance) mode
 `v2/appliance.sh on` (default from setup) runs the app as a boot service (`kidbox.service`) on the bare screen: faster boot, more memory for games, restarts itself if it crashes. Pi Connect's remote shell, SSH and the portal keep working; Pi Connect screen sharing doesn't (no desktop).
-- **Parent menu:** hold the top-left corner 5 s → *Back*, *Restart app*, *Shut down*.
+- **Parent mode:** hold the top-left corner 3 s, answer the sum (a small child can't) → switch each activity on/off (Music, Videos, Camera, Photos, Draw, each game), *Restart app*, *Shut down*. The same on/off switches are in the portal under *Parent controls*.
 - **Back to the desktop:** `bash ~/kidbox/v2/appliance.sh off && sudo reboot`
 - **Log:** `tail -30 ~/kidbox/v2/kidbox.log`
 
@@ -83,6 +85,9 @@ Update later: `cd ~/kidbox && git pull --no-edit && sudo systemctl restart kidbo
 | **Digger** | The real 1983 game ([Digger Remastered](https://digger.org), SDL port [sobomax/digger](https://github.com/sobomax/digger)). Swipe = steer (keeps going), tap = fire / start, hold any corner 3 s = back to the menu. High scores are saved as "TIA" (no keyboard needed) |
 
 Camera and games pause the music (one thing at a time on a Pi 3); Play resumes where it stopped.
+
+## Videos
+Portal → *Add songs, stories & videos* → **🎬 Videos** → paste `URL Name` rows → *Check* → *Download & add*. Videos are saved as 480p MP4 (the Pi 3 decodes that in hardware) in `videos/` with a thumbnail; they stay on the Pi (not in git). On the screen: **Videos** tile → tap one → it plays full screen. **Tap** = pause/play, **hold 1.5 s** = back to the list; it also returns by itself at the end. Delete videos from the portal.
 
 ## Adding songs & stories
 Portal → *Add songs & stories* → paste `URL Name` rows → *Check size & space* → *Download & add*. Or SSH: `python3 add_songs.py`. Songs (`song*.mp3`) and photos are not stored in git.
@@ -97,7 +102,7 @@ Portal → *Add songs & stories* → paste `URL Name` rows → *Check size & spa
 | `v2/install_digger.sh` | Builds the real Digger into `v2/bin/` |
 | `v2/digger_touch.py` | Touchscreen → keys for Digger (swipe/tap/corner hold) |
 | `portal.py` | Web portal: now playing + live screen mirror, add songs, photos, language |
-| `add_songs.py` | Song download engine (yt-dlp + deno), library/capacity report |
+| `add_songs.py` | Song & video download engine (yt-dlp + deno), library/capacity report |
 | `musicstate.py` | Shared state between app and portal (/dev/shm) |
 | `config.py` | V2 song list (SONGS + SONG_NAMES, same order) |
 | `song_sources.json` | YouTube URL per song file |
@@ -108,7 +113,7 @@ Portal → *Add songs & stories* → paste `URL Name` rows → *Check size & spa
 <!-- SONGS:END -->
 
 ## Notes
-- Video is locked: audio-only (`v2/settings.json` → `video_unlocked`).
+- Parent on/off switches live in `v2/settings.json` → `disabled`.
 - Photos: `~/Pictures/kidbox`. Download/delete from the portal.
 - Audio device: `v2/settings.json` → `alsa_device` (default the headphone jack, `plughw:CARD=Headphones,DEV=0`).
 - Test on a PC: `KIDBOX_WINDOW=1 python3 v2/kidbox.py`
