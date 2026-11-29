@@ -97,7 +97,7 @@ DEFAULT_SETTINGS = {"lang": "en", "video_unlocked": False, "volume": 100, "mpv_a
                     "daily_limit_min": 0, "letters_cursive": True}
 # things a parent can switch on/off (parent menu on the box, or the portal)
 ACTIVITIES = ["music", "videos", "camera", "photos", "draw", "letters", "cards", "bricks", "maze", "dig", "digger"]
-LIMITS = [0, 30, 45, 60, 90]                     # daily screen-time choices (minutes, 0 = no limit)
+LIMITS = [0, 10, 15, 20, 30, 45, 60]                     # daily screen-time choices (minutes, 0 = no limit)
 USAGE = os.path.join(HERE, "usage.json")
 COUNTED = ("videos", "camera", "photos", "viewer", "games", "play", "learn")   # music is never counted
 VIDEO_DIR = os.path.join(os.path.dirname(HERE), "videos")
@@ -1547,7 +1547,7 @@ class KidBox:
         text(s, f"{self.w('limit')} · {used} {self.w('min')}", 20, (190, 196, 230), topleft=(30, 297), maxw=262)
         cur = int(self.settings.get("daily_limit_min", 0) or 0)
         for i, m in enumerate(LIMITS):
-            r = pygame.Rect(300 + i * 98, 288, 90, 40)
+            r = pygame.Rect(296 + i * 71, 288, 64, 40)
             self.btn(r, lambda m=m: self.set_limit(m))
             rbox(s, BLUE if m == cur else (70, 76, 110), r, 14, shadow=False)
             text(s, self.w("off") if m == 0 else f"{m}", 20, WHITE, center=r.center, maxw=r.w - 8)
