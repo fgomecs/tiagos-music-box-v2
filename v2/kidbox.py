@@ -63,6 +63,10 @@ WORDS = {
            "bricks": "Bricks", "maze": "Fish Maze", "dig": "Mole Dig", "digger": "Digger", "game_over": "Game over", "great": "Great job!",
            "level": "Level", "tap_start": "Tap to start!", "ready": "Ready?",
            "videos": "Videos", "no_videos": "No videos yet. Ask a grown-up!",
+           "learn": "Learn", "letters": "Letters", "cards": "Picture cards",
+           "no_cards": "Ask a grown-up to add picture cards", "letters_t": "Letters", "cards_t": "Picture cards",
+           "rest": "Time to rest", "rest_sub": "Music is still here", "limit": "Daily limit",
+           "off": "Off", "min": "min",
            "gate": "Grown-ups: what is", "hold_back": "Hold to go back",
            "music_t": "Music", "camera_t": "Camera", "photos_t": "Photos", "draw_t": "Draw",
            "videos_t": "Videos", "bricks_t": "Bricks", "maze_t": "Fish Maze", "dig_t": "Mole Dig", "digger_t": "Digger",
@@ -75,6 +79,10 @@ WORDS = {
            "bricks": "Ladrillos", "maze": "Pez Laberinto", "dig": "Topo Excavador", "digger": "Digger", "game_over": "Fin del juego", "great": "¡Muy bien!",
            "level": "Nivel", "tap_start": "¡Toca para empezar!", "ready": "¿Listo?",
            "videos": "Videos", "no_videos": "Todavía no hay videos. ¡Pídele a un adulto!",
+           "learn": "Aprender", "letters": "Letras", "cards": "Tarjetas",
+           "no_cards": "Pídele a un adulto que agregue tarjetas", "letters_t": "Letras", "cards_t": "Tarjetas",
+           "rest": "Hora de descansar", "rest_sub": "La música sigue aquí", "limit": "Límite diario",
+           "off": "No", "min": "min",
            "gate": "Adultos: ¿cuánto es", "hold_back": "Mantén presionado para volver",
            "music_t": "Música", "camera_t": "Cámara", "photos_t": "Fotos", "draw_t": "Dibujar",
            "videos_t": "Videos", "bricks_t": "Ladrillos", "maze_t": "Pez Laberinto", "dig_t": "Topo Excavador", "digger_t": "Digger",
@@ -85,9 +93,13 @@ WORDS = {
 # alsa_device: play straight to the sound card (like V1) instead of through the desktop's
 # PipeWire layer, which sounds bad on the Pi 3 headphone jack. "" = use the system default.
 DEFAULT_SETTINGS = {"lang": "en", "video_unlocked": False, "volume": 100, "mpv_args": [],
-                    "alsa_device": "plughw:CARD=Headphones,DEV=0", "disabled": []}
+                    "alsa_device": "plughw:CARD=Headphones,DEV=0", "disabled": [],
+                    "daily_limit_min": 0, "letters_cursive": True}
 # things a parent can switch on/off (parent menu on the box, or the portal)
-ACTIVITIES = ["music", "videos", "camera", "photos", "draw", "bricks", "maze", "dig", "digger"]
+ACTIVITIES = ["music", "videos", "camera", "photos", "draw", "letters", "cards", "bricks", "maze", "dig", "digger"]
+LIMITS = [0, 30, 45, 60, 90]                     # daily screen-time choices (minutes, 0 = no limit)
+USAGE = os.path.join(HERE, "usage.json")
+COUNTED = ("videos", "camera", "photos", "viewer", "games", "play", "learn")   # music is never counted
 VIDEO_DIR = os.path.join(os.path.dirname(HERE), "videos")
 VIDEOS_JSON = os.path.join(VIDEO_DIR, "videos.json")
 VIDEO_SOCK = "/tmp/kidbox-video.sock"
@@ -624,7 +636,40 @@ class Sea:
 
 # ---------------------------------------------------------------- the app
 import games  # noqa: E402  (needs the helpers above)
+import learn  # noqa: E402
 games.setup(sys.modules[__name__])
+learn.setup(sys.modules[__name__])
+
+
+def load_usage():
+    today = time.strftime("%Y-%m-%d")
+    try:
+        with open(USAGE) as f:
+            u = json.load(f)
+        if u.get("date") == today:
+            return u
+    except (FileNotFoundError, ValueError):
+        pass
+    return {"date": today, "seconds": 0}
+
+
+def save_usage(u):
+    try:
+        with open(USAGE, "w") as f:
+            json.dump(u, f)
+    except OSError:
+        pass
+
+
+def icon_learn(surf, c, s, color):
+    """A little sandpaper-letter board with an 'a'."""
+    x, y = c
+    r = pygame.Rect(0, 0, int(s * 0.7), int(s * 0.8))
+    r.center = (x, y)
+    pygame.draw.rect(surf, color, r, max(4, s // 12), border_radius=int(s * 0.12))
+    f = font(int(s * 0.6))
+    img = f.render("a", True, color)
+    surf.blit(img, img.get_rect(center=(x, y - s * 0.04)))
 
 
 class KidBox:
@@ -660,6 +705,8 @@ class KidBox:
         self.bye = False
         self.videos = load_videos()
         self.vpage = 0
+        self.usage = load_usage()
+        self.usage_saved = time.time()
         self.gate_q = None          # (question, answer, choices) for the parent gate
         self.finger, self.finger_pos = None, (0, 0)   # finger used as "the mouse"
         self.held = False                              # finger / mouse currently down
@@ -829,6 +876,22 @@ class KidBox:
     def allowed(self, key):
         return key not in self.settings.get("disabled", [])
 
+    def add_usage(self, sec):
+        if self.usage["date"] != time.strftime("%Y-%m-%d"):
+            self.usage = load_usage()                   # a new day: start again
+        self.usage["seconds"] += sec
+        if time.time() - self.usage_saved > 30:
+            save_usage(self.usage)
+            self.usage_saved = time.time()
+
+    def over_limit(self):
+        lim = int(self.settings.get("daily_limit_min", 0) or 0)
+        return lim > 0 and self.usage["seconds"] >= lim * 60
+
+    def set_limit(self, minutes):
+        self.settings["daily_limit_min"] = minutes
+        save_settings(dict(self.settings))
+
     def toggle_activity(self, key):
         off = set(self.settings.get("disabled", []))
         off.symmetric_difference_update({key})
@@ -861,6 +924,7 @@ class KidBox:
         if dev:
             env.update(SDL_AUDIODRIVER="alsa", AUDIODEV=dev)
         helper = None
+        t_start = time.time()
         try:
             helper = subprocess.Popen(["sudo", "-n", "/usr/bin/python3", os.path.join(HERE, "digger_touch.py")])
             env.setdefault("DIGGER_INITIALS", "TIA")
@@ -883,6 +947,7 @@ class KidBox:
                     helper.wait(timeout=2)
                 except subprocess.TimeoutExpired:
                     helper.kill()
+            self.add_usage(time.time() - t_start)
             pygame.display.init()
             self.open_display()
             pygame.event.clear()
@@ -910,7 +975,8 @@ class KidBox:
     def start(self, cls):
         if cls is not games.DrawPad:
             self.pause_music()
-            games.audio_on()
+            if cls not in (learn.LetterTrace, learn.PictureCards):
+                games.audio_on()
         self.activity = cls(self)
         self.page = "play"
 
@@ -984,7 +1050,9 @@ class KidBox:
                 started_home = home.collidepoint(self.press[0])
                 self.press = None
                 if started_home and home.collidepoint(ev.pos):
-                    self.go("games" if not isinstance(self.activity, games.DrawPad) else "home")
+                    a = self.activity
+                    self.go("home" if isinstance(a, games.DrawPad) else
+                            "learn" if isinstance(a, (learn.LetterTrace, learn.PictureCards)) else "games")
                     return True
             self.activity.handle(ev)
             return True
@@ -1049,10 +1117,15 @@ class KidBox:
                  ("camera", CYAN, icon_camera, lambda: self.go("camera")),
                  ("photos", YELLOW, icon_photo, lambda: self.go("photos")),
                  ("draw", GREEN, icon_brush, lambda: self.start(games.DrawPad)),
+                 ("learn", (150, 110, 70), icon_learn, lambda: self.go("learn")),
                  ("games", ORANGE, icon_gamepad, lambda: self.go("games"))]
         game_keys = [k for k, _ in games.GAMES] + (["digger"] if os.path.exists(DIGGER_BIN) else [])
         tiles = [t for t in tiles if (any(self.allowed(k) for k in game_keys) if t[0] == "games"
+                                      else any(self.allowed(k) for k, _ in learn.ACTIVITIES) if t[0] == "learn"
                                       else self.allowed(t[0]) and (t[0] != "videos" or self.videos))]
+        if self.over_limit():                                       # screen time is up: music only
+            tiles = [t for t in tiles if t[0] == "music"]
+            text(s, self.w("rest"), 30, WHITE, center=(W // 2, 440))
         n = len(tiles)
         rows = [tiles] if n <= 3 else [tiles[:(n + 1) // 2], tiles[(n + 1) // 2:]]
         rh = 330 if len(rows) == 1 else 160
@@ -1257,6 +1330,7 @@ class KidBox:
                 *(["--ao=alsa", f"--audio-device=alsa/{dev}"] if dev else [])]
         attempts = [["--vo=gpu", "--gpu-context=drm"], ["--vo=drm"]] if os.environ.get("SDL_VIDEODRIVER") == "kmsdrm" else [[]]
         touch = find_touchscreen()
+        t_start = time.time()
         try:
             for vo in attempts:
                 t0 = time.time()
@@ -1268,6 +1342,7 @@ class KidBox:
         except Exception as e:
             print("video:", e, flush=True)
         finally:
+            self.add_usage(time.time() - t_start)
             pygame.display.init()
             self.open_display()
             pygame.event.clear()
@@ -1332,6 +1407,47 @@ class KidBox:
         except subprocess.TimeoutExpired:
             proc.kill()
         return stopped
+
+    def draw_learn(self, dt):
+        """Montessori corner: calm wooden colours, one activity at a time."""
+        s = self.screen
+        s.fill(learn.WOOD)
+        self.home_button()
+        entries = [(k, c) for k, c in learn.ACTIVITIES if self.allowed(k)]
+        for i, (key, cls) in enumerate(entries):
+            r = pygame.Rect(90 + i * 330, 90, 300, 320)
+            self.btn(r, lambda c=cls: self.start(c))
+            rbox(s, WHITE, r, 30)
+            board = pygame.Rect(r.left + 40, r.top + 30, r.w - 80, 190)
+            if key == "letters":
+                rbox(s, learn.CONS_BOARD, board, 20, shadow=False)
+                f = pygame.font.Font(learn.CURSIVE_FONT, 120) if os.path.exists(learn.CURSIVE_FONT) else font(120)
+                img = f.render("a", True, learn.SAND)
+                s.blit(img, img.get_rect(center=board.center))
+            else:
+                for j in range(3):
+                    card = pygame.Rect(board.left + 10 + j * 62, board.top + 20 + (j % 2) * 16, 90, 130)
+                    rbox(s, (250, 246, 236), card, 10)
+                    pygame.draw.rect(s, [CYAN, GREEN, ORANGE][j], card.inflate(-16, -50).move(0, -14), border_radius=6)
+                    pygame.draw.rect(s, (180, 170, 150), (card.left + 14, card.bottom - 28, card.w - 28, 8), border_radius=4)
+            text(s, self.w(key), 32, INK, center=(r.centerx, r.bottom - 52), maxw=r.w - 20)
+
+    def draw_rest(self, dt):
+        """Screen time is up for today: a calm night sky, music still allowed."""
+        s = self.screen
+        s.fill((14, 18, 46))
+        for k in range(40):
+            x, y = (k * 197) % W, (k * 113) % 300
+            tw = (math.sin(self.t * 1.5 + k) + 1) / 2
+            pygame.draw.circle(s, (200 + int(55 * tw),) * 3, (x, y), 1 + int(tw * 2))
+        pygame.draw.circle(s, (250, 236, 180), (620, 110), 60)
+        pygame.draw.circle(s, (14, 18, 46), (650, 90), 54)
+        text(s, self.w("rest"), 44, WHITE, center=(W // 2 - 60, 250))
+        text(s, self.w("rest_sub"), 26, (190, 196, 230), center=(W // 2 - 60, 300))
+        r = self.btn((W // 2 - 150, 350, 180, 100), lambda: self.go("music"))
+        rbox(s, PINK, r, 26)
+        icon_note(s, r.center, 64, WHITE)
+        self.home_button()
 
     def draw_games(self, dt):
         s = self.screen
@@ -1415,22 +1531,31 @@ class KidBox:
         if self.bye:
             text(s, self.w("bye"), 24, WHITE, center=(W // 2, H // 2), maxw=W - 40)
             return
-        text(s, self.w("parents"), 34, WHITE, center=(W // 2, 34))
+        text(s, self.w("parents"), 30, WHITE, center=(W // 2, 26))
         for i, key in enumerate(ACTIVITIES):
             col, row = i % 3, i // 3
-            r = pygame.Rect(30 + col * 250, 66 + row * 92, 236, 80)
+            r = pygame.Rect(30 + col * 250, 50 + row * 60, 236, 52)
             on = self.allowed(key)
             self.btn(r, lambda k=key: self.toggle_activity(k))
-            rbox(s, GREEN if on else (70, 76, 110), r, 20, shadow=False)
-            sw = pygame.Rect(r.right - 70, r.centery - 16, 54, 32)          # little on/off switch
-            pygame.draw.rect(s, WHITE if on else (120, 126, 160), sw, border_radius=16)
-            pygame.draw.circle(s, GREEN if on else (70, 76, 110), (sw.right - 16 if on else sw.left + 16, sw.centery), 12)
-            text(s, self.w(key + "_t"), 24, WHITE, topleft=(r.left + 16, r.centery - 15), maxw=r.w - 96)
+            rbox(s, GREEN if on else (70, 76, 110), r, 16, shadow=False)
+            sw = pygame.Rect(r.right - 62, r.centery - 13, 46, 26)          # little on/off switch
+            pygame.draw.rect(s, WHITE if on else (120, 126, 160), sw, border_radius=13)
+            pygame.draw.circle(s, GREEN if on else (70, 76, 110), (sw.right - 13 if on else sw.left + 13, sw.centery), 10)
+            text(s, self.w(key + "_t"), 22, WHITE, topleft=(r.left + 14, r.centery - 13), maxw=r.w - 84)
+        # daily screen time (music never counts)
+        used = int(self.usage["seconds"] // 60)
+        text(s, f"{self.w('limit')} · {used} {self.w('min')}", 20, (190, 196, 230), topleft=(30, 297), maxw=262)
+        cur = int(self.settings.get("daily_limit_min", 0) or 0)
+        for i, m in enumerate(LIMITS):
+            r = pygame.Rect(300 + i * 98, 288, 90, 40)
+            self.btn(r, lambda m=m: self.set_limit(m))
+            rbox(s, BLUE if m == cur else (70, 76, 110), r, 14, shadow=False)
+            text(s, self.w("off") if m == 0 else f"{m}", 20, WHITE, center=r.center, maxw=r.w - 8)
         items = [("back", BLUE, lambda: self.go("home")),
                  ("restart", ORANGE, self.restart_app),
                  ("shutdown", RED, self.shutdown)]
         for i, (key, color, act) in enumerate(items):
-            r = pygame.Rect(30 + i * 250, 352, 236, 100)
+            r = pygame.Rect(30 + i * 250, 350, 236, 100)
             self.btn(r, act)
             rbox(s, color, r, 24)
             text(s, self.w(key), 28, WHITE, center=r.center, maxw=r.w - 16)
@@ -1497,6 +1622,10 @@ class KidBox:
                     self.open_gate()
             else:
                 self.both_since = None
+            if self.page in COUNTED:
+                self.add_usage(dt)
+                if self.over_limit():
+                    self.go("rest")
             if self.quit_app:
                 running = False
             if not self.player.poll():                # song finished by itself
