@@ -62,6 +62,10 @@ WORDS = {
            "saving": "Saving...", "songs": "songs", "draw": "Draw", "games": "Games",
            "bricks": "Bricks", "maze": "Fish Maze", "dig": "Mole Dig", "digger": "Digger", "game_over": "Game over", "great": "Great job!",
            "level": "Level", "tap_start": "Tap to start!", "ready": "Ready?",
+           "videos": "Videos", "no_videos": "No videos yet. Ask a grown-up!",
+           "gate": "Grown-ups: what is", "hold_back": "Hold to go back",
+           "music_t": "Music", "camera_t": "Camera", "photos_t": "Photos", "draw_t": "Draw",
+           "videos_t": "Videos", "bricks_t": "Bricks", "maze_t": "Fish Maze", "dig_t": "Mole Dig", "digger_t": "Digger",
            "parents": "Parents", "back": "Back", "restart": "Restart app", "shutdown": "Shut down",
            "bye": "Shutting down… switch the battery off when the green light stops blinking"},
     "es": {"music": "Música", "camera": "Cámara", "photos": "Fotos",
@@ -70,6 +74,10 @@ WORDS = {
            "saving": "Guardando...", "songs": "canciones", "draw": "Dibujar", "games": "Juegos",
            "bricks": "Ladrillos", "maze": "Pez Laberinto", "dig": "Topo Excavador", "digger": "Digger", "game_over": "Fin del juego", "great": "¡Muy bien!",
            "level": "Nivel", "tap_start": "¡Toca para empezar!", "ready": "¿Listo?",
+           "videos": "Videos", "no_videos": "Todavía no hay videos. ¡Pídele a un adulto!",
+           "gate": "Adultos: ¿cuánto es", "hold_back": "Mantén presionado para volver",
+           "music_t": "Música", "camera_t": "Cámara", "photos_t": "Fotos", "draw_t": "Dibujar",
+           "videos_t": "Videos", "bricks_t": "Ladrillos", "maze_t": "Pez Laberinto", "dig_t": "Topo Excavador", "digger_t": "Digger",
            "parents": "Padres", "back": "Volver", "restart": "Reiniciar app", "shutdown": "Apagar",
            "bye": "Apagando… apaga la batería cuando la luz verde deje de parpadear"},
 }
@@ -77,7 +85,12 @@ WORDS = {
 # alsa_device: play straight to the sound card (like V1) instead of through the desktop's
 # PipeWire layer, which sounds bad on the Pi 3 headphone jack. "" = use the system default.
 DEFAULT_SETTINGS = {"lang": "en", "video_unlocked": False, "volume": 100, "mpv_args": [],
-                    "alsa_device": "plughw:CARD=Headphones,DEV=0"}
+                    "alsa_device": "plughw:CARD=Headphones,DEV=0", "disabled": []}
+# things a parent can switch on/off (parent menu on the box, or the portal)
+ACTIVITIES = ["music", "videos", "camera", "photos", "draw", "bricks", "maze", "dig", "digger"]
+VIDEO_DIR = os.path.join(os.path.dirname(HERE), "videos")
+VIDEOS_JSON = os.path.join(VIDEO_DIR, "videos.json")
+VIDEO_SOCK = "/tmp/kidbox-video.sock"
 
 
 def load_settings():
@@ -88,6 +101,49 @@ def load_settings():
     except (FileNotFoundError, ValueError):
         pass
     return s
+
+
+def save_settings(st):
+    try:
+        with open(SETTINGS, "w") as f:
+            json.dump(st, f, indent=2)
+    except OSError as e:
+        print("settings:", e)
+
+
+def load_videos():
+    try:
+        with open(VIDEOS_JSON) as f:
+            return [v for v in json.load(f) if os.path.exists(os.path.join(VIDEO_DIR, v["file"]))]
+    except (FileNotFoundError, ValueError):
+        return []
+
+
+def find_touchscreen():
+    """The touchscreen as an evdev device (for videos and Digger, when we don't own the screen)."""
+    try:
+        from evdev import InputDevice, list_devices, ecodes as e
+    except ImportError:
+        return None
+    for path in list_devices():
+        try:
+            d = InputDevice(path)
+            caps = d.capabilities()
+            codes = [c[0] if isinstance(c, tuple) else c for c in caps.get(e.EV_ABS, [])]
+            if e.ABS_MT_POSITION_X in codes or (e.ABS_X in codes and e.BTN_TOUCH in caps.get(e.EV_KEY, [])):
+                return d
+        except OSError:
+            continue
+    return None
+
+
+def icon_video(surf, c, s, color):
+    x, y = c
+    r = pygame.Rect(0, 0, int(s * 0.9), int(s * 0.62))
+    r.center = (x, y - s * 0.04)
+    pygame.draw.rect(surf, color, r, max(4, s // 12), border_radius=int(s * 0.1))
+    pygame.draw.polygon(surf, color, [(x - s * 0.12, y - s * 0.2), (x - s * 0.12, y + s * 0.12), (x + s * 0.18, y - s * 0.04)])
+    pygame.draw.line(surf, color, (x - s * 0.2, y + s * 0.36), (x + s * 0.2, y + s * 0.36), max(4, s // 12))
 
 
 def load_library():
@@ -602,6 +658,9 @@ class KidBox:
         self.press = None           # (pos, time) for swipe / long press
         self.quit_app = False
         self.bye = False
+        self.videos = load_videos()
+        self.vpage = 0
+        self.gate_q = None          # (question, answer, choices) for the parent gate
         self.finger, self.finger_pos = None, (0, 0)   # finger used as "the mouse"
         self.held = False                              # finger / mouse currently down
         self.seen_events = set()
@@ -663,6 +722,7 @@ class KidBox:
                 pass
         elif cmd == "reload":
             self.library = load_library()
+            self.videos = load_videos()
             self.settings = load_settings()
             self.player.settings = self.settings
             self.report(count=len(self.library))
@@ -764,6 +824,24 @@ class KidBox:
         self.camera.snap(path, done)
 
     # ---- navigation
+    def allowed(self, key):
+        return key not in self.settings.get("disabled", [])
+
+    def toggle_activity(self, key):
+        off = set(self.settings.get("disabled", []))
+        off.symmetric_difference_update({key})
+        self.settings["disabled"] = [k for k in ACTIVITIES if k in off]
+        save_settings({k: v for k, v in self.settings.items()})
+
+    def open_gate(self):
+        a, b = random.randint(12, 29), random.randint(12, 29)
+        ans = a + b
+        choices = sorted({ans, ans + random.choice((-10, 10)), ans + random.choice((-2, -1, 1, 2))})
+        while len(choices) < 3:
+            choices = sorted(set(choices) | {ans + random.randint(3, 9)})
+        self.gate_q = (f"{a} + {b}", ans, choices)
+        self.go("gate")
+
     def open_display(self):
         flags = pygame.SCALED if os.environ.get("KIDBOX_WINDOW") else (pygame.FULLSCREEN | pygame.SCALED)
         self.screen = pygame.display.set_mode((W, H), flags)
@@ -850,6 +928,9 @@ class KidBox:
         if page == "photos":
             self.load_photos()
             self.grid_page = 0
+        if page == "videos":
+            self.videos = load_videos()
+            self.vpage = 0
         self.page = page
 
     # ---- input
@@ -928,6 +1009,9 @@ class KidBox:
     def swipe(self, d):
         if self.page == "viewer" and self.photos and not self.confirm_delete:
             self.open_photo(self.photo_i - d)
+        elif self.page == "videos" and self.videos:
+            pages = max(1, math.ceil(len(self.videos) / 6))
+            self.vpage = max(0, min(pages - 1, self.vpage - d))
         elif self.page == "photos" and self.photos:
             pages = max(1, math.ceil(len(self.photos) / 8))
             self.grid_page = max(0, min(pages - 1, self.grid_page - d))
@@ -951,25 +1035,28 @@ class KidBox:
         s.blit(self.bg, (0, 0))
         self.sea.draw(s, dt)
         self.bubbles.draw(s, dt)
-        top = [("music", PINK, icon_note, lambda: self.go("music")),
-               ("camera", CYAN, icon_camera, lambda: self.go("camera")),
-               ("photos", YELLOW, icon_photo, lambda: self.go("photos"))]
-        bottom = [("draw", GREEN, icon_brush, lambda: self.start(games.DrawPad)),
-                  ("games", ORANGE, icon_gamepad, lambda: self.go("games"))]
-        for i, (key, color, icon, act) in enumerate(top):
-            bob = math.sin(self.t * 2 + i) * 4
-            r = pygame.Rect(40 + i * 250, 22 + bob, 220, 190)
-            self.btn(r, act)
-            rbox(s, color, r, 32)
-            icon(s, (r.centerx, r.top + 80), 96, WHITE)
-            text(s, self.w(key), 30, WHITE, center=(r.centerx, r.bottom - 34))
-        for i, (key, color, icon, act) in enumerate(bottom):
-            bob = math.sin(self.t * 2 + i + 3) * 4
-            r = pygame.Rect(40 + i * 375, 228 + bob, 345, 128)
-            self.btn(r, act)
-            rbox(s, color, r, 32)
-            icon(s, (r.left + 90, r.centery), 92, WHITE)
-            text(s, self.w(key), 34, WHITE, center=(r.left + 230, r.centery))
+        tiles = [("music", PINK, icon_note, lambda: self.go("music")),
+                 ("videos", (235, 90, 70), icon_video, lambda: self.go("videos")),
+                 ("camera", CYAN, icon_camera, lambda: self.go("camera")),
+                 ("photos", YELLOW, icon_photo, lambda: self.go("photos")),
+                 ("draw", GREEN, icon_brush, lambda: self.start(games.DrawPad)),
+                 ("games", ORANGE, icon_gamepad, lambda: self.go("games"))]
+        game_keys = [k for k, _ in games.GAMES] + (["digger"] if os.path.exists(DIGGER_BIN) else [])
+        tiles = [t for t in tiles if (any(self.allowed(k) for k in game_keys) if t[0] == "games"
+                                      else self.allowed(t[0]) and (t[0] != "videos" or self.videos))]
+        n = len(tiles)
+        rows = [tiles] if n <= 3 else [tiles[:(n + 1) // 2], tiles[(n + 1) // 2:]]
+        rh = 330 if len(rows) == 1 else 160
+        for ri, row in enumerate(rows):
+            tw = (W - 40 - (len(row) - 1) * 24) // max(1, len(row))
+            for i, (key, color, icon, act) in enumerate(row):
+                bob = math.sin(self.t * 2 + i + ri * 3) * 4
+                r = pygame.Rect(20 + i * (tw + 24), 20 + ri * (rh + 16) + bob, tw, rh)
+                self.btn(r, act)
+                rbox(s, color, r, 32)
+                isz = 96 if rh > 200 else 74
+                icon(s, (r.centerx, r.top + rh * 0.42), isz, WHITE)
+                text(s, self.w(key), 30, WHITE, center=(r.centerx, r.bottom - 28), maxw=r.w - 16)
         if self.player.alive() and self.player.index is not None:
             name = self.library[self.player.index][1] if self.player.index < len(self.library) else ""
             r = self.btn((150, 372, 500, 56), lambda: self.go("music"))
@@ -1105,6 +1192,138 @@ class KidBox:
         for p in range(pages):
             pygame.draw.circle(s, WHITE if p == self.grid_page else (120, 110, 160), (W // 2 - (pages - 1) * 12 + p * 24, 455), 7)
 
+    def video_thumb(self, v):
+        key = ("v", v["file"])
+        if key not in self.thumb_cache:
+            img = None
+            try:
+                if v.get("thumb"):
+                    img = pygame.transform.smoothscale(pygame.image.load(os.path.join(VIDEO_DIR, v["thumb"])), (216, 122)).convert()
+            except Exception as e:
+                print("video thumb:", e)
+            self.thumb_cache[key] = img
+        return self.thumb_cache[key]
+
+    def draw_videos(self, dt):
+        s = self.screen
+        s.blit(self.bg, (0, 0))
+        self.sea.draw(s, dt, 0.4)
+        self.home_button()
+        if not self.videos:
+            text(s, self.w("no_videos"), 30, WHITE, center=(W // 2, H // 2), maxw=W - 120)
+            return
+        start = self.vpage * 6
+        for k, v in enumerate(self.videos[start:start + 6]):
+            col, row = k % 3, k // 3
+            r = pygame.Rect(96 + col * 236, 26 + row * 210, 220, 196)
+            self.btn(r, lambda i=start + k: self.play_video(i))
+            rbox(s, WHITE, r, 16)
+            th = self.video_thumb(v)
+            box = pygame.Rect(r.left + 2, r.top + 2, 216, 122)
+            if th:
+                s.blit(th, box)
+            else:
+                pygame.draw.rect(s, (40, 44, 70), box, border_radius=14)
+            pygame.draw.circle(s, (0, 0, 0), box.center, 26)
+            icon_play(s, box.center, 34, WHITE)
+            text(s, v["name"], 20, INK, center=(r.centerx, r.bottom - 36), maxw=r.w - 16)
+        pages = max(1, math.ceil(len(self.videos) / 6))
+        if pages > 1:
+            for p in range(pages):
+                pygame.draw.circle(s, WHITE if p == self.vpage else (120, 110, 160), (W // 2 - (pages - 1) * 12 + p * 24, 462), 7)
+
+    def play_video(self, i):
+        """Full-screen video with mpv. Tap = pause/play, hold 1.5 s = back, it also ends by itself.
+        Our app lets go of the screen and sound while it plays (one thing at a time)."""
+        if not (0 <= i < len(self.videos)):
+            return
+        v = self.videos[i]
+        self.pause_music()
+        games.audio_off()
+        pygame.display.quit()
+        dev = self.settings.get("alsa_device")
+        args = ["mpv", "--fs", "--no-terminal", "--no-config", "--load-scripts=no", "--ytdl=no",
+                "--hwdec=auto-safe", "--keep-open=no", "--osd-level=1", "--osd-font-size=40",
+                f"--volume={self.settings.get('volume', 100)}", f"--input-ipc-server={VIDEO_SOCK}",
+                *(["--ao=alsa", f"--audio-device=alsa/{dev}"] if dev else [])]
+        attempts = [["--vo=gpu", "--gpu-context=drm"], ["--vo=drm"]] if os.environ.get("SDL_VIDEODRIVER") == "kmsdrm" else [[]]
+        touch = find_touchscreen()
+        try:
+            for vo in attempts:
+                t0 = time.time()
+                proc = subprocess.Popen(args + vo + [os.path.join(VIDEO_DIR, v["file"])])
+                stopped = self.watch_video(proc, touch)
+                if stopped or proc.returncode == 0 or time.time() - t0 > 4:
+                    break                                    # played (or was played and closed)
+                print("video: mpv", vo, "failed, trying next output", flush=True)
+        except Exception as e:
+            print("video:", e, flush=True)
+        finally:
+            pygame.display.init()
+            self.open_display()
+            pygame.event.clear()
+            self.press, self.finger, self.held = None, None, False
+            self.go("videos")
+            self.player.warm()
+
+    def watch_video(self, proc, touch):
+        """Read the touchscreen while mpv owns the screen: tap = pause/play, hold 1.5 s = stop."""
+        import select
+        down_t, moved, start = None, False, None
+        stopped = False
+        x = y = 0
+        e = None
+        if touch:
+            from evdev import ecodes as e
+        def mpv(*cmd):
+            try:
+                c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                c.settimeout(0.3)
+                c.connect(VIDEO_SOCK)
+                c.sendall((json.dumps({"command": list(cmd)}) + "\n").encode())
+                c.close()
+            except OSError:
+                pass
+        while proc.poll() is None:
+            if not touch:
+                time.sleep(0.2)
+                continue
+            r, _, _ = select.select([touch.fd], [], [], 0.1)
+            if down_t and not moved and time.time() - down_t > 1.5:
+                proc.terminate()                             # hold = go back
+                stopped = True
+                break
+            if not r:
+                continue
+            try:
+                events = list(touch.read())
+            except OSError:
+                touch = None
+                continue
+            for ev in events:
+                if ev.type == e.EV_KEY and ev.code == e.BTN_TOUCH:
+                    if ev.value == 1:
+                        down_t, moved, start = time.time(), False, None
+                    else:
+                        if down_t and not moved and time.time() - down_t < 0.5:
+                            mpv("cycle", "pause")
+                            mpv("show-text", self.w("hold_back"), "2500")
+                        down_t = None
+                elif ev.type == e.EV_ABS and ev.code in (e.ABS_MT_POSITION_X, e.ABS_X):
+                    x = ev.value
+                elif ev.type == e.EV_ABS and ev.code in (e.ABS_MT_POSITION_Y, e.ABS_Y):
+                    y = ev.value
+                elif ev.type == e.EV_SYN and down_t:
+                    if start is None:
+                        start = (x, y)
+                    elif abs(x - start[0]) + abs(y - start[1]) > 60:
+                        moved = True
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        return stopped
+
     def draw_games(self, dt):
         s = self.screen
         s.blit(self.bg, (0, 0))
@@ -1112,7 +1331,8 @@ class KidBox:
         self.home_button()
         colors = {"bricks": PINK, "maze": BLUE, "dig": ORANGE, "digger": (40, 40, 48)}
         entries = list(games.GAMES) + ([("digger", None)] if os.path.exists(DIGGER_BIN) else [])
-        n = len(entries)
+        entries = [e for e in entries if self.allowed(e[0])]
+        n = max(1, len(entries))
         tw = min(315, (W - (n + 1) * 20) // n)
         gap = (W - n * tw) // (n + 1)
         for i, (key, cls) in enumerate(entries):
@@ -1164,21 +1384,46 @@ class KidBox:
                 size -= 2
             text(s, label, size, WHITE, center=(r.centerx, r.bottom - 48))
 
+    def draw_gate(self, dt):
+        """Parent gate: a sum a small child can't answer (wrong answer -> back home)."""
+        s = self.screen
+        s.fill((20, 24, 40))
+        q, ans, choices = self.gate_q
+        text(s, f"{self.w('gate')} {q} ?", 36, WHITE, center=(W // 2, 120), maxw=W - 40)
+        for i, c in enumerate(choices):
+            r = pygame.Rect(110 + i * 200, 210, 180, 120)
+            self.btn(r, (lambda: self.go("parent")) if c == ans else (lambda: self.go("home")))
+            rbox(s, [BLUE, ORANGE, GREEN][i], r, 26)
+            text(s, str(c), 44, WHITE, center=r.center)
+        r = self.btn((W // 2 - 90, 380, 180, 64), lambda: self.go("home"))
+        rbox(s, (70, 76, 110), r, 22)
+        text(s, self.w("back"), 26, WHITE, center=r.center)
+
     def draw_parent(self, dt):
-        """Hidden parent menu (hold the top-left corner 5 s): back, restart app, shut down."""
+        """Parent menu: switch each activity on/off, restart the app, shut down."""
         s = self.screen
         s.fill((20, 24, 40))
         if self.bye:
             text(s, self.w("bye"), 24, WHITE, center=(W // 2, H // 2), maxw=W - 40)
             return
-        text(s, self.w("parents"), 40, WHITE, center=(W // 2, 70))
+        text(s, self.w("parents"), 34, WHITE, center=(W // 2, 34))
+        for i, key in enumerate(ACTIVITIES):
+            col, row = i % 3, i // 3
+            r = pygame.Rect(30 + col * 250, 66 + row * 92, 236, 80)
+            on = self.allowed(key)
+            self.btn(r, lambda k=key: self.toggle_activity(k))
+            rbox(s, GREEN if on else (70, 76, 110), r, 20, shadow=False)
+            sw = pygame.Rect(r.right - 70, r.centery - 16, 54, 32)          # little on/off switch
+            pygame.draw.rect(s, WHITE if on else (120, 126, 160), sw, border_radius=16)
+            pygame.draw.circle(s, GREEN if on else (70, 76, 110), (sw.right - 16 if on else sw.left + 16, sw.centery), 12)
+            text(s, self.w(key + "_t"), 24, WHITE, topleft=(r.left + 16, r.centery - 15), maxw=r.w - 96)
         items = [("back", BLUE, lambda: self.go("home")),
                  ("restart", ORANGE, self.restart_app),
                  ("shutdown", RED, self.shutdown)]
         for i, (key, color, act) in enumerate(items):
-            r = pygame.Rect(60 + i * 235, 170, 210, 170)
+            r = pygame.Rect(30 + i * 250, 352, 236, 100)
             self.btn(r, act)
-            rbox(s, color, r, 28)
+            rbox(s, color, r, 24)
             text(s, self.w(key), 28, WHITE, center=r.center, maxw=r.w - 16)
 
     def restart_app(self):
@@ -1232,11 +1477,11 @@ class KidBox:
             self.t += dt
             for ev in pygame.event.get():
                 running = self.handle(ev) and running
-            if (self.press and self.page != "parent" and self.held
+            if (self.press and self.page not in ("parent", "gate") and self.held
                     and pygame.Rect(0, 0, 90, 90).collidepoint(self.press[0])
-                    and now - self.press[1] > 5):           # hidden parent menu: hold top-left 5 s
+                    and now - self.press[1] > 3):           # parent mode: hold top-left 3 s, then answer a sum
                 self.press = None
-                self.go("parent")
+                self.open_gate()
             if self.quit_app:
                 running = False
             if not self.player.poll():                # song finished by itself
